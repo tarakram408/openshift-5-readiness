@@ -1,0 +1,138 @@
+# openshift-5-readiness
+
+**Is this cluster — or this pile of manifests — ready for OpenShift 5.0?**
+
+`ocp5ready` answers that one question in plain English. You feed it the same
+YAML you would get from `oc get ... -o yaml`, or a whole GitOps repo, and it
+flags the things that block or complicate the in-place update from
+OpenShift 4.22 to 5.0 (GA November 3, 2026, on Kubernetes 1.36): the
+operator that was *removed* in 5.0, the APIs and fields that were
+*deprecated*, nodes still on RHCOS 9.x, and MachineConfigs still pinning
+the runC runtime.
+
+Every finding is a `BLOCKER`, `WARN`, or `OK` line with a plain-English
+explanation of what to do about it, followed by a summary and a one-line
+verdict. It exits with code 1 when a BLOCKER is found, so it can also gate
+a script or CI job. It only flags what is actually in the input — it never
+invents cluster state.
+
+Planning the actual update? Start with the
+[4.22 → 5.0 upgrade checklist](docs/upgrade-checklist.md) — including the
+separate RHCOS 10 node move that follows it.
+
+## Install
+
+From source:
+
+```bash
+git clone https://github.com/tarakram408/openshift-5-readiness.git
+cd openshift-5-readiness
+pip install .
+```
+
+## Use
+
+Against files you saved (works offline, no cluster needed):
+
+```bash
+oc get nodes -o yaml > nodes.yaml
+oc get machineconfig -o yaml > machineconfigs.yaml
+oc get subscription -A -o yaml > subscriptions.yaml
+oc get deploymentconfig -A -o yaml > manifests.yaml
+
+ocp5ready --nodes nodes.yaml --machineconfigs machineconfigs.yaml \
+          --subscriptions subscriptions.yaml --manifests manifests.yaml
+```
+
+`--manifests` is repeatable and accepts any multi-document YAML — exported
+resources, Helm output, a folder of files you care about.
+
+Against a GitOps repo (recursively checks every `.yaml` / `.yml`):
+
+```bash
+ocp5ready --scan ./openshift-multicluster-gitops
+```
+
+Against a live cluster (`oc` must be installed and logged in):
+
+```bash
+ocp5ready --live
+```
+
+Try it on the bundled samples:
+
+```bash
+ocp5ready --nodes examples/sample-nodes.yaml \
+          --manifests examples/sample-manifests.yaml \
+          --subscriptions examples/sample-subscriptions.yaml \
+          --machineconfigs examples/sample-machineconfig-runc.yaml
+```
+
+```
+[BLOCKER] (subscriptions) Node Observability Operator is still installed (openshift-operators/node-observability-operator).
+  It was removed in OpenShift 5.0. Uninstall it before updating, or the update can fail.
+[WARN] (nodes) Node node-1 still uses the deprecated beta topology label(s): failure-domain.beta.kubernetes.io/zone.
+  Switch to topology.kubernetes.io/zone and topology.kubernetes.io/region — anything selecting on the beta labels should be updated to match.
+[WARN] (nodes) Node node-1 runs RHCOS 9.x (Red Hat Enterprise Linux CoreOS 9.6.20250804-0 (Plow)).
+  RHCOS 9.x still works in OpenShift 5.0 but is deprecated and will be removed in 5.3. Plan the move to RHCOS 10.2 as its own project: all nodes must move together, mixing 9.x and 10.2 is not supported, and there is no rollback to 9.x.
+[WARN] (machineconfigs) MachineConfig 99-worker-crio-runc references the runC container runtime.
+  runC is deprecated in OpenShift 5.0, and a node pool still using it cannot move to RHCOS 10. Switch the container runtime to crun before moving nodes.
+[WARN] (deploymentconfigs) DeploymentConfig prod/web is deprecated in OpenShift 5.0.
+  Migrate it to a Deployment (apps/v1). DeploymentConfigs still work in 5.0, but they are on the removal path and new features land on Deployments.
+[WARN] (image-content-source-policies) ImageContentSourcePolicy mirror-config is deprecated in OpenShift 5.0.
+  Switch to ImageDigestMirrorSet and ImageTagMirrorSet, which replace it for configuring image mirrors.
+[WARN] (policy-gen-templates) PolicyGenTemplate ztp-policies/common-policies is deprecated in OpenShift 5.0.
+  Move to PolicyGenerator resources (policy.open-cluster-management.io/v1) to generate your ACM policies.
+[WARN] (cluster-extensions) ClusterExtension gitops-extension sets spec.serviceAccount.
+  OLM v1 ignores that field in OpenShift 5.0, so the extension may run with a different identity than you expect. Remove the field and configure the service account the OLM v1 way.
+[OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
+  No node-OS action needed for this node.
+
+Summary: 1 blocker(s), 7 warning(s), 1 OK.
+OpenShift 5.0 readiness: NOT READY
+```
+
+## What it checks
+
+| Check | Severity | What to do |
+|---|---|---|
+| Node Observability Operator still installed (a `Subscription` for `node-observability-operator`) | BLOCKER | It was **removed** in 5.0 — uninstall it before updating. |
+| `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |
+| `ImageContentSourcePolicy` | WARN | Deprecated in 5.0 — switch to `ImageDigestMirrorSet` / `ImageTagMirrorSet`. |
+| `PolicyGenTemplate` | WARN | Deprecated in 5.0 — move to `PolicyGenerator`. |
+| `ClusterExtension` with `spec.serviceAccount` | WARN | OLM v1 ignores the field in 5.0 — remove it. |
+| Node with `failure-domain.beta.kubernetes.io/zone` or `/region` labels | WARN | Deprecated — use `topology.kubernetes.io/zone` and `/region`. |
+| Node on RHCOS 9.x | WARN | Deprecated in 5.0, removed in 5.3 — plan the move to RHCOS 10.2 (all nodes together, no mixing, no rollback). |
+| `MachineConfig` referencing the runC runtime | WARN | runC is deprecated and blocks the RHCOS 10 move — switch to crun. (`crun` itself is never flagged.) |
+| Node on RHCOS 10.x | OK | Nothing to do on the node-OS front. |
+
+Not auto-detectable, so they live in the
+[upgrade checklist](docs/upgrade-checklist.md) instead: moving iptables
+workloads to nftables/eBPF before RHCOS 10, Helm v3 → v4 before 5.1,
+oc-mirror v1 → v2, and SQLite-based operator catalogs → file-based catalogs.
+
+## Development
+
+```bash
+pip install -e .
+python -m pytest tests/
+```
+
+The checks themselves are pure functions over parsed YAML, so every rule is
+unit-tested offline in `tests/test_checks.py`. Contributions welcome — new
+checks are just a function that takes parsed documents and returns
+`Finding` objects.
+
+## Part of a small family
+
+- [openshift-doctor](https://github.com/tarakram408/openshift-doctor) —
+  plain-English *health* checks for a running OpenShift/Kubernetes cluster.
+  This tool is its sibling: doctor asks "is it healthy?", this one asks
+  "is it ready for 5.0?"
+- [sre-skills](https://github.com/tarakram408/sre-skills) — Agent Skills for
+  SRE and platform work, including an upgrade-readiness workflow that can
+  drive this checker.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
