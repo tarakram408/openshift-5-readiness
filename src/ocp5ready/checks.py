@@ -1,0 +1,277 @@
+"""OpenShift 5.0 readiness checks that run on parsed YAML documents.
+
+Each check takes plain Python data (already parsed from YAML) and returns a
+list of Finding objects. No cluster access happens here, which keeps every
+check unit-testable offline.
+
+A check only flags what is actually present in the input. If a resource is
+not in the input, it is not mentioned — nothing about the cluster is assumed.
+
+Severities:
+  BLOCKER — will break or block the update to 5.0; fix before updating.
+  WARN    — deprecated in 5.0; still works, but plan the move.
+  OK      — checked and fine.
+"""
+
+import re
+
+import yaml
+from dataclasses import dataclass
+
+BLOCKER = "BLOCKER"
+WARN = "WARN"
+OK = "OK"
+
+
+@dataclass
+class Finding:
+    severity: str  # "BLOCKER", "WARN", or "OK"
+    check: str
+    title: str
+    detail: str
+
+
+def _iter_docs(docs):
+    """Yield individual resource documents from any parsed YAML input.
+
+    Accepts None, a single document, a list of documents, or a
+    `kind: List` document (as produced by `oc get ... -o yaml`).
+    """
+    if docs is None:
+        return
+    if isinstance(docs, dict):
+        if isinstance(docs.get("items"), list):
+            for item in docs["items"]:
+                yield from _iter_docs(item)
+        else:
+            yield docs
+    elif isinstance(docs, (list, tuple)):
+        for doc in docs:
+            yield from _iter_docs(doc)
+
+
+def _name(doc):
+    meta = doc.get("metadata", {}) or {}
+    name = meta.get("name", "<unknown>")
+    namespace = meta.get("namespace")
+    return f"{namespace}/{name}" if namespace else name
+
+
+def check_deploymentconfigs(docs):
+    """DeploymentConfig is deprecated in 5.0; migrate to Deployment."""
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") == "DeploymentConfig":
+            findings.append(
+                Finding(
+                    WARN,
+                    "deploymentconfigs",
+                    f"DeploymentConfig {_name(doc)} is deprecated in OpenShift 5.0.",
+                    "Migrate it to a Deployment (apps/v1). DeploymentConfigs still "
+                    "work in 5.0, but they are on the removal path and new features "
+                    "land on Deployments.",
+                )
+            )
+    return findings
+
+
+def check_image_content_source_policies(docs):
+    """ImageContentSourcePolicy is deprecated in 5.0."""
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") == "ImageContentSourcePolicy":
+            findings.append(
+                Finding(
+                    WARN,
+                    "image-content-source-policies",
+                    f"ImageContentSourcePolicy {_name(doc)} is deprecated in "
+                    "OpenShift 5.0.",
+                    "Switch to ImageDigestMirrorSet and ImageTagMirrorSet, which "
+                    "replace it for configuring image mirrors.",
+                )
+            )
+    return findings
+
+
+def check_policy_gen_templates(docs):
+    """PolicyGenTemplate is deprecated in 5.0; use PolicyGenerator."""
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") == "PolicyGenTemplate":
+            findings.append(
+                Finding(
+                    WARN,
+                    "policy-gen-templates",
+                    f"PolicyGenTemplate {_name(doc)} is deprecated in OpenShift 5.0.",
+                    "Move to PolicyGenerator resources "
+                    "(policy.open-cluster-management.io/v1) to generate your "
+                    "ACM policies.",
+                )
+            )
+    return findings
+
+
+def check_cluster_extensions(docs):
+    """OLM v1 ignores spec.serviceAccount on a ClusterExtension in 5.0."""
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "ClusterExtension":
+            continue
+        spec = doc.get("spec", {}) or {}
+        if "serviceAccount" in spec:
+            findings.append(
+                Finding(
+                    WARN,
+                    "cluster-extensions",
+                    f"ClusterExtension {_name(doc)} sets spec.serviceAccount.",
+                    "OLM v1 ignores that field in OpenShift 5.0, so the extension "
+                    "may run with a different identity than you expect. Remove "
+                    "the field and configure the service account the OLM v1 way.",
+                )
+            )
+    return findings
+
+
+def check_subscriptions(docs):
+    """The Node Observability Operator was removed in 5.0 — a BLOCKER."""
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "Subscription":
+            continue
+        package = (doc.get("spec", {}) or {}).get("name", "")
+        if package == "node-observability-operator":
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "subscriptions",
+                    f"Node Observability Operator is still installed "
+                    f"({_name(doc)}).",
+                    "It was removed in OpenShift 5.0. Uninstall it before "
+                    "updating, or the update can fail.",
+                )
+            )
+    return findings
+
+
+_BETA_ZONE = "failure-domain.beta.kubernetes.io/zone"
+_BETA_REGION = "failure-domain.beta.kubernetes.io/region"
+_COREOS_RE = re.compile(r"CoreOS\s+(\d+)")
+
+
+def check_nodes(nodes):
+    """Per node: beta topology labels, and the RHCOS 9.x deprecation."""
+    findings = []
+    for node in _iter_docs(nodes):
+        meta = node.get("metadata", {}) or {}
+        name = meta.get("name", "<unknown>")
+        labels = meta.get("labels", {}) or {}
+        beta = [key for key in (_BETA_ZONE, _BETA_REGION) if key in labels]
+        if beta:
+            findings.append(
+                Finding(
+                    WARN,
+                    "nodes",
+                    f"Node {name} still uses the deprecated beta topology "
+                    f"label(s): {', '.join(beta)}.",
+                    "Switch to topology.kubernetes.io/zone and "
+                    "topology.kubernetes.io/region — anything selecting on the "
+                    "beta labels should be updated to match.",
+                )
+            )
+        node_info = (node.get("status", {}) or {}).get("nodeInfo", {}) or {}
+        os_image = node_info.get("osImage", "") or ""
+        match = _COREOS_RE.search(os_image)
+        if match:
+            major = int(match.group(1))
+            if major <= 9:
+                findings.append(
+                    Finding(
+                        WARN,
+                        "nodes",
+                        f"Node {name} runs RHCOS {major}.x ({os_image}).",
+                        "RHCOS 9.x still works in OpenShift 5.0 but is "
+                        "deprecated and will be removed in 5.3. Plan the move "
+                        "to RHCOS 10.2 as its own project: all nodes must move "
+                        "together, mixing 9.x and 10.2 is not supported, and "
+                        "there is no rollback to 9.x.",
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        OK,
+                        "nodes",
+                        f"Node {name} runs RHCOS {major}.x — the current node "
+                        "OS for OpenShift 5.0.",
+                        "No node-OS action needed for this node.",
+                    )
+                )
+    return findings
+
+
+_RUNC_RE = re.compile(r"\brunc\b", re.IGNORECASE)
+
+
+def check_machineconfigs(docs):
+    """A MachineConfig that pins the runC runtime blocks the RHCOS 10 move.
+
+    The whole document is searched as text, because the runtime can be set
+    in several places (a CRI-O drop-in file, a kubelet config, ...). The
+    word-boundary match deliberately does not fire on "crun".
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        text = yaml.safe_dump(doc)
+        if _RUNC_RE.search(text):
+            findings.append(
+                Finding(
+                    WARN,
+                    "machineconfigs",
+                    f"MachineConfig {_name(doc)} references the runC "
+                    "container runtime.",
+                    "runC is deprecated in OpenShift 5.0, and a node pool "
+                    "still using it cannot move to RHCOS 10. Switch the "
+                    "container runtime to crun before moving nodes.",
+                )
+            )
+    return findings
+
+
+def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=None):
+    """Run every check over the inputs that were provided.
+
+    `manifests` is a mixed bag of arbitrary documents (files, a scanned
+    directory, live fetches), so every document-kind check runs over it.
+    The other arguments are single-resource inputs from dedicated flags.
+    """
+    findings = []
+    if nodes:
+        findings += check_nodes(nodes)
+    if machineconfigs:
+        findings += check_machineconfigs(machineconfigs)
+    if subscriptions:
+        findings += check_subscriptions(subscriptions)
+    if manifests:
+        findings += check_deploymentconfigs(manifests)
+        findings += check_image_content_source_policies(manifests)
+        findings += check_policy_gen_templates(manifests)
+        findings += check_cluster_extensions(manifests)
+        findings += check_subscriptions(manifests)
+        findings += check_machineconfigs(manifests)
+    return findings
+
+
+def summarize(findings):
+    counts = {BLOCKER: 0, WARN: 0, OK: 0}
+    for f in findings:
+        counts[f.severity] = counts.get(f.severity, 0) + 1
+    return counts
+
+
+def verdict(findings):
+    """One-line answer: is this ready for OpenShift 5.0?"""
+    if any(f.severity == BLOCKER for f in findings):
+        return "NOT READY"
+    if any(f.severity == WARN for f in findings):
+        return "READY WITH WARNINGS"
+    return "READY"
