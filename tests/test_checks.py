@@ -1,0 +1,250 @@
+from ocp5ready.checks import (
+    BLOCKER,
+    OK,
+    WARN,
+    Finding,
+    check_cluster_extensions,
+    check_deploymentconfigs,
+    check_image_content_source_policies,
+    check_machineconfigs,
+    check_nodes,
+    check_policy_gen_templates,
+    check_subscriptions,
+    run_checks,
+    summarize,
+    verdict,
+)
+
+
+def _doc(kind, name, namespace=None, spec=None):
+    doc = {"apiVersion": "v1", "kind": kind, "metadata": {"name": name}, "spec": spec or {}}
+    if namespace:
+        doc["metadata"]["namespace"] = namespace
+    return doc
+
+
+# --- DeploymentConfig -------------------------------------------------------
+
+
+def test_deploymentconfig_warns():
+    docs = [_doc("DeploymentConfig", "web", namespace="prod")]
+    findings = check_deploymentconfigs(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "prod/web" in findings[0].title
+    assert "Deployment" in findings[0].detail
+
+
+def test_plain_deployment_is_not_flagged():
+    docs = [_doc("Deployment", "web", namespace="prod")]
+    assert check_deploymentconfigs(docs) == []
+
+
+# --- ImageContentSourcePolicy -----------------------------------------------
+
+
+def test_imagecontentsourcepolicy_warns():
+    docs = [_doc("ImageContentSourcePolicy", "mirror-config")]
+    findings = check_image_content_source_policies(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "ImageDigestMirrorSet" in findings[0].detail
+
+
+def test_no_icsp_no_finding():
+    docs = [_doc("ImageDigestMirrorSet", "mirror-config")]
+    assert check_image_content_source_policies(docs) == []
+
+
+# --- PolicyGenTemplate -------------------------------------------------------
+
+
+def test_policygentemplate_warns():
+    docs = [_doc("PolicyGenTemplate", "common-policies", namespace="ztp")]
+    findings = check_policy_gen_templates(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "PolicyGenerator" in findings[0].detail
+
+
+# --- ClusterExtension --------------------------------------------------------
+
+
+def test_clusterextension_with_serviceaccount_warns():
+    docs = [
+        _doc(
+            "ClusterExtension",
+            "gitops",
+            spec={"namespace": "openshift-gitops", "serviceAccount": {"name": "sa"}},
+        )
+    ]
+    findings = check_cluster_extensions(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "serviceAccount" in findings[0].title
+
+
+def test_clusterextension_without_serviceaccount_is_clean():
+    docs = [_doc("ClusterExtension", "gitops", spec={"namespace": "openshift-gitops"})]
+    assert check_cluster_extensions(docs) == []
+
+
+# --- Subscriptions -----------------------------------------------------------
+
+
+def test_node_observability_subscription_blocks():
+    docs = [
+        _doc(
+            "Subscription",
+            "node-observability-operator",
+            namespace="openshift-operators",
+            spec={"name": "node-observability-operator", "channel": "alpha"},
+        )
+    ]
+    findings = check_subscriptions(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+
+
+def test_ordinary_subscription_is_clean():
+    docs = [
+        _doc(
+            "Subscription",
+            "openshift-gitops-operator",
+            namespace="openshift-operators",
+            spec={"name": "openshift-gitops-operator", "channel": "latest"},
+        )
+    ]
+    assert check_subscriptions(docs) == []
+
+
+# --- Nodes -------------------------------------------------------------------
+
+
+def _node(name, os_image=None, labels=None):
+    node = {
+        "apiVersion": "v1",
+        "kind": "Node",
+        "metadata": {"name": name, "labels": labels or {}},
+        "status": {"nodeInfo": {}},
+    }
+    if os_image:
+        node["status"]["nodeInfo"]["osImage"] = os_image
+    return node
+
+
+def test_node_beta_zone_label_warns():
+    nodes = [
+        _node(
+            "node-1",
+            labels={
+                "failure-domain.beta.kubernetes.io/zone": "us-east-1a",
+                "topology.kubernetes.io/zone": "us-east-1a",
+            },
+        )
+    ]
+    findings = check_nodes(nodes)
+    assert any(f.severity == WARN and "topology.kubernetes.io" in f.detail for f in findings)
+
+
+def test_node_rhcos9_warns():
+    nodes = [_node("node-1", os_image="Red Hat Enterprise Linux CoreOS 9.6.20250804-0 (Plow)")]
+    findings = check_nodes(nodes)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "5.3" in findings[0].detail
+
+
+def test_node_rhcos10_is_ok():
+    nodes = [_node("node-2", os_image="Red Hat Enterprise Linux CoreOS 10.2.20251103-0")]
+    findings = check_nodes(nodes)
+    assert [f.severity for f in findings] == [OK]
+
+
+def test_node_without_osimage_gives_no_os_finding():
+    assert check_nodes([_node("node-1")]) == []
+
+
+def test_nodes_from_list_document():
+    doc = {"apiVersion": "v1", "kind": "List", "items": [_node("node-1"), _node("node-2")]}
+    assert check_nodes(doc) == []
+
+
+def test_no_nodes_no_findings():
+    assert check_nodes([]) == []
+    assert check_nodes(None) == []
+
+
+# --- MachineConfigs ----------------------------------------------------------
+
+
+def _machineconfig(content, name="99-worker-runtime"):
+    return {
+        "apiVersion": "machineconfiguration.openshift.io/v1",
+        "kind": "MachineConfig",
+        "metadata": {
+            "name": name,
+            "labels": {"machineconfiguration.openshift.io/role": "worker"},
+        },
+        "spec": {
+            "config": {
+                "storage": {
+                    "files": [
+                        {
+                            "path": "/etc/crio/crio.conf.d/10-runtime.conf",
+                            "contents": {"inline": content},
+                        }
+                    ]
+                }
+            }
+        },
+    }
+
+
+def test_machineconfig_runc_warns():
+    docs = [_machineconfig('[crio.runtime]\ndefault_runtime = "runc"\n')]
+    findings = check_machineconfigs(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "crun" in findings[0].detail
+
+
+def test_machineconfig_crun_is_not_flagged_as_runc():
+    docs = [_machineconfig('[crio.runtime]\ndefault_runtime = "crun"\n')]
+    assert check_machineconfigs(docs) == []
+
+
+def test_machineconfig_without_runtime_is_clean():
+    docs = [_machineconfig("some unrelated file content")]
+    assert check_machineconfigs(docs) == []
+
+
+# --- Aggregation and verdict -------------------------------------------------
+
+
+def test_run_checks_and_verdict_not_ready():
+    findings = run_checks(
+        subscriptions=[
+            _doc(
+                "Subscription",
+                "node-observability-operator",
+                spec={"name": "node-observability-operator"},
+            )
+        ],
+        manifests=[_doc("DeploymentConfig", "web", namespace="prod")],
+    )
+    counts = summarize(findings)
+    assert counts[BLOCKER] == 1
+    assert counts[WARN] == 1
+    assert verdict(findings) == "NOT READY"
+
+
+def test_verdict_ready_with_warnings():
+    findings = [Finding(WARN, "x", "t", "d")]
+    assert verdict(findings) == "READY WITH WARNINGS"
+
+
+def test_verdict_ready_when_clean():
+    findings = [Finding(OK, "x", "t", "d")]
+    assert verdict(findings) == "READY"
+    assert verdict([]) == "READY"
