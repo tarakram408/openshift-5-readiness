@@ -1,0 +1,22 @@
+# A MachineConfig that pins the container runtime to runC via a CRI-O
+# drop-in file. (The file contents are shown decoded here for readability;
+# on a real cluster they are carried base64-encoded.)
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-worker-crio-runc
+  labels:
+    machineconfiguration.openshift.io/role: worker
+spec:
+  config:
+    ignition:
+      version: 3.2.0
+    storage:
+      files:
+        - path: /etc/crio/crio.conf.d/10-default-runtime.conf
+          mode: 420
+          overwrite: true
+          contents:
+            inline: |
+              [crio.runtime]
+              default_runtime = "runc"
