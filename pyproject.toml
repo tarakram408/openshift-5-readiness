@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openshift-5-readiness"
+version = "0.1.0"
+description = "Plain-English readiness checks for updating to OpenShift 5.0, from saved 'oc' output, manifest files, a GitOps repo, or a live cluster."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Tarak Ram Ayala" }]
+keywords = ["openshift", "upgrade", "readiness", "devops", "sre"]
+dependencies = ["PyYAML>=6.0"]
+
+[project.scripts]
+ocp5ready = "ocp5ready.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/tarakram408/openshift-5-readiness"
+
+[tool.setuptools.packages.find]
+where = ["src"]
