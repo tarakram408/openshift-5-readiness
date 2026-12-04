@@ -1,0 +1,30 @@
+# oc-mirror v2 image set configuration — the FIXED version of
+# examples/sample-imagesetconfig-v1.yaml. ocp5ready reports nothing for
+# this file.
+#
+# What changed from v1:
+#   - apiVersion: mirror.openshift.io/v1alpha2 -> v2alpha1
+#   - storageConfig removed (not a valid field in v2)
+#   - additionalImages use explicit registry hostnames (already the case
+#     here, so nothing else had to change)
+#
+# Try it:  ocp5ready --manifests examples/sample-imagesetconfig-v2.yaml
+# Run it:  oc mirror --v2 -c examples/sample-imagesetconfig-v2.yaml
+apiVersion: mirror.openshift.io/v2alpha1
+kind: ImageSetConfiguration
+metadata:
+  name: mirror-config
+mirror:
+  platform:
+    channels:
+      - name: stable-4.22
+        type: ocp
+        graph: true
+  operators:
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.22
+      packages:
+        - name: openshift-gitops-operator
+          channels:
+            - name: latest
+  additionalImages:
+    - name: mirror.example.com/extra/app:v1
