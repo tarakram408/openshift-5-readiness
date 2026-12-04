@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openshift-5-readiness"
-version = "0.1.0"
+version = "0.2.0"
 description = "Plain-English readiness checks for updating to OpenShift 5.0, from saved 'oc' output, manifest files, a GitOps repo, or a live cluster."
 readme = "README.md"
 requires-python = ">=3.9"
