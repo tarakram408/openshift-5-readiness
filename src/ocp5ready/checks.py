@@ -237,6 +237,46 @@ def check_machineconfigs(docs):
     return findings
 
 
+_OC_MIRROR_V1_API = "mirror.openshift.io/v1alpha2"
+_OC_MIRROR_V2_API = "mirror.openshift.io/v2alpha1"
+_OC_MIRROR_KINDS = ("ImageSetConfiguration", "DeleteImageSetConfiguration")
+
+
+def check_oc_mirror_v1(docs):
+    """An oc-mirror v1 config file (ImageSetConfiguration v1alpha2).
+
+    The oc-mirror v1 plugin is deprecated: its config format is
+    `mirror.openshift.io/v1alpha2`, while v2 uses `v2alpha1` and drops
+    `storageConfig`. A v1 file still runs today (with `--v1`), but it is
+    on the removal path — migrate the file to v2 before the 5.0 update
+    window closes, so the next mirror run does not fail. These are local
+    files, not cluster resources, so this check fires on `--scan` and
+    `--manifests` input, where a GitOps repo or mirror workspace lives.
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") not in _OC_MIRROR_KINDS:
+            continue
+        api_version = doc.get("apiVersion", "")
+        if api_version != _OC_MIRROR_V1_API:
+            continue
+        name = (doc.get("metadata", {}) or {}).get("name") or "<unnamed>"
+        findings.append(
+            Finding(
+                WARN,
+                "oc-mirror-v1",
+                f"oc-mirror v1 config {doc['kind']} {name} "
+                f"(apiVersion {_OC_MIRROR_V1_API}).",
+                "The oc-mirror v1 plugin is deprecated. Migrate this file "
+                "to v2 before relying on it again: change apiVersion to "
+                f"{_OC_MIRROR_V2_API}, remove storageConfig, and use "
+                "explicit registry hostnames in additionalImages. Run it "
+                "with `oc mirror --v2` afterwards.",
+            )
+        )
+    return findings
+
+
 def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=None):
     """Run every check over the inputs that were provided.
 
@@ -258,6 +298,7 @@ def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=No
         findings += check_cluster_extensions(manifests)
         findings += check_subscriptions(manifests)
         findings += check_machineconfigs(manifests)
+        findings += check_oc_mirror_v1(manifests)
     return findings
 
 
