@@ -1,0 +1,31 @@
+# oc-mirror v1 image set configuration — FLAGGED by ocp5ready.
+#
+# This is the v1 plugin's format (apiVersion mirror.openshift.io/v1alpha2,
+# with storageConfig). The v1 plugin is deprecated: migrate to v2 before
+# relying on this file again. The fixed version is
+# examples/sample-imagesetconfig-v2.yaml.
+#
+# Try it:  ocp5ready --manifests examples/sample-imagesetconfig-v1.yaml
+apiVersion: mirror.openshift.io/v1alpha2
+kind: ImageSetConfiguration
+metadata:
+  name: mirror-config
+archiveSize: 4
+storageConfig:
+  registry:
+    imageURL: mirror.example.com/oc-mirror-metadata
+    skipTLS: false
+mirror:
+  platform:
+    channels:
+      - name: stable-4.22
+        type: ocp
+        graph: true
+  operators:
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.22
+      packages:
+        - name: openshift-gitops-operator
+          channels:
+            - name: latest
+  additionalImages:
+    - name: mirror.example.com/extra/app:v1
