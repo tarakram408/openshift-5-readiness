@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- New check: oc-mirror v1 config files (`ImageSetConfiguration` and
+  `DeleteImageSetConfiguration` with `apiVersion
+  mirror.openshift.io/v1alpha2`) are now flagged as a warning — the v1
+  plugin is deprecated, and the file needs migrating to v2 (`v2alpha1`,
+  no `storageConfig`). v2 files are clean. These are local files, not
+  cluster resources, so the check runs on `--scan` and `--manifests`
+  input.
+- New examples: `examples/sample-imagesetconfig-v1.yaml` (flagged) and
+  `examples/sample-imagesetconfig-v2.yaml` (the same config migrated to
+  v2 — clean), showing the blocker and its fixed version side by side.
+
 ## 0.1.0 — 2026-11-29
 
 - First release: OpenShift 5.0 readiness checks over saved `oc get ... -o yaml`
