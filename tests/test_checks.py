@@ -8,6 +8,7 @@ from ocp5ready.checks import (
     check_image_content_source_policies,
     check_machineconfigs,
     check_nodes,
+    check_oc_mirror_v1,
     check_policy_gen_templates,
     check_subscriptions,
     run_checks,
@@ -217,6 +218,58 @@ def test_machineconfig_crun_is_not_flagged_as_runc():
 def test_machineconfig_without_runtime_is_clean():
     docs = [_machineconfig("some unrelated file content")]
     assert check_machineconfigs(docs) == []
+
+
+# --- oc-mirror v1 configs ----------------------------------------------------
+
+
+def _imageset(api_version, kind="ImageSetConfiguration", name="mirror-config"):
+    return {
+        "apiVersion": api_version,
+        "kind": kind,
+        "metadata": {"name": name},
+        "mirror": {"platform": {"channels": [{"name": "stable-4.22"}]}},
+    }
+
+
+def test_oc_mirror_v1_imageset_warns():
+    findings = check_oc_mirror_v1([_imageset("mirror.openshift.io/v1alpha2")])
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert findings[0].check == "oc-mirror-v1"
+    assert "v2alpha1" in findings[0].detail
+    assert "storageConfig" in findings[0].detail
+
+
+def test_oc_mirror_v2_imageset_is_clean():
+    assert check_oc_mirror_v1([_imageset("mirror.openshift.io/v2alpha1")]) == []
+
+
+def test_oc_mirror_v1_delete_config_warns():
+    findings = check_oc_mirror_v1(
+        [_imageset("mirror.openshift.io/v1alpha2", kind="DeleteImageSetConfiguration")]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "DeleteImageSetConfiguration" in findings[0].title
+
+
+def test_imageset_without_apiversion_is_not_flagged():
+    doc = _imageset("mirror.openshift.io/v1alpha2")
+    del doc["apiVersion"]
+    assert check_oc_mirror_v1([doc]) == []
+
+
+def test_other_kind_with_v1alpha2_is_not_flagged():
+    doc = _imageset("mirror.openshift.io/v1alpha2", kind="ConfigMap")
+    assert check_oc_mirror_v1([doc]) == []
+
+
+def test_run_checks_flags_oc_mirror_v1_via_manifests():
+    findings = run_checks(manifests=[_imageset("mirror.openshift.io/v1alpha2")])
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert verdict(findings) == "READY WITH WARNINGS"
 
 
 # --- Aggregation and verdict -------------------------------------------------
