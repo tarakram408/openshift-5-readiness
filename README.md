@@ -64,6 +64,7 @@ Try it on the bundled samples:
 ```bash
 ocp5ready --nodes examples/sample-nodes.yaml \
           --manifests examples/sample-manifests.yaml \
+          --manifests examples/sample-imagesetconfig-v1.yaml \
           --subscriptions examples/sample-subscriptions.yaml \
           --machineconfigs examples/sample-machineconfig-runc.yaml
 ```
@@ -85,10 +86,12 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   Move to PolicyGenerator resources (policy.open-cluster-management.io/v1) to generate your ACM policies.
 [WARN] (cluster-extensions) ClusterExtension gitops-extension sets spec.serviceAccount.
   OLM v1 ignores that field in OpenShift 5.0, so the extension may run with a different identity than you expect. Remove the field and configure the service account the OLM v1 way.
+[WARN] (oc-mirror-v1) oc-mirror v1 config ImageSetConfiguration mirror-config (apiVersion mirror.openshift.io/v1alpha2).
+  The oc-mirror v1 plugin is deprecated. Migrate this file to v2 before relying on it again: change apiVersion to mirror.openshift.io/v2alpha1, remove storageConfig, and use explicit registry hostnames in additionalImages. Run it with `oc mirror --v2` afterwards.
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 1 blocker(s), 7 warning(s), 1 OK.
+Summary: 1 blocker(s), 8 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -104,12 +107,13 @@ OpenShift 5.0 readiness: NOT READY
 | Node with `failure-domain.beta.kubernetes.io/zone` or `/region` labels | WARN | Deprecated — use `topology.kubernetes.io/zone` and `/region`. |
 | Node on RHCOS 9.x | WARN | Deprecated in 5.0, removed in 5.3 — plan the move to RHCOS 10.2 (all nodes together, no mixing, no rollback). |
 | `MachineConfig` referencing the runC runtime | WARN | runC is deprecated and blocks the RHCOS 10 move — switch to crun. (`crun` itself is never flagged.) |
+| oc-mirror v1 config file (`ImageSetConfiguration` / `DeleteImageSetConfiguration` with `apiVersion mirror.openshift.io/v1alpha2`) | WARN | Deprecated — migrate the file to v2 (`v2alpha1`, drop `storageConfig`). Caught from `--scan` / `--manifests` input, since these are local files, not cluster resources. |
 | Node on RHCOS 10.x | OK | Nothing to do on the node-OS front. |
 
 Not auto-detectable, so they live in the
 [upgrade checklist](docs/upgrade-checklist.md) instead: moving iptables
 workloads to nftables/eBPF before RHCOS 10, Helm v3 → v4 before 5.1,
-oc-mirror v1 → v2, and SQLite-based operator catalogs → file-based catalogs.
+and SQLite-based operator catalogs → file-based catalogs.
 
 ## Development
 
@@ -129,7 +133,7 @@ checks are just a function that takes parsed documents and returns
   plain-English *health* checks for a running OpenShift/Kubernetes cluster.
   This tool is its sibling: doctor asks "is it healthy?", this one asks
   "is it ready for 5.0?"
-- [sre-skills](https://github.com/tarakram408/sre-skills) — Agent Skills for
+- [sre-skills](https://github.com/tarakram408/claude-sre-skills) — Agent Skills for
   SRE and platform work, including an upgrade-readiness workflow that can
   drive this checker.
 
