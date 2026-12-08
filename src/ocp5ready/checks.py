@@ -277,6 +277,79 @@ def check_oc_mirror_v1(docs):
     return findings
 
 
+# OpenShift 5.0 runs Kubernetes 1.36, so an API removed in Kubernetes 1.36
+# is gone in 5.0; an OCP-style "5.0" value means the same thing.
+_REMOVED_IN_5_0 = ("5.0", "1.36")
+
+
+def _top_user_agents(status, limit=3):
+    """Distinct userAgents calling this API, from status.last24h.
+
+    Names the workload behind the requests, so the fix has an owner.
+    Returns at most `limit` agents, in first-seen order.
+    """
+    agents = []
+    for hour in status.get("last24h") or []:
+        for user in (hour or {}).get("byUser") or []:
+            agent = (user or {}).get("userAgent")
+            if agent and agent not in agents:
+                agents.append(agent)
+                if len(agents) >= limit:
+                    return agents
+    return agents
+
+
+def check_api_request_counts(docs):
+    """An API still in use that is scheduled for removal (APIRequestCount).
+
+    `oc get apirequestcounts` tracks which APIs workloads still call and
+    the release each one is removed in (status.removedInRelease). An API
+    removed in 5.0 — Kubernetes 1.36, or an OCP-style "5.0" — is a
+    BLOCKER: calls to it fail after the update. One removed in a later
+    release is a WARN: it still works in 5.0, but the move has a
+    deadline. An entry with no recorded requests (requestCount 0) is not
+    flagged — nothing uses it, so there is nothing to fix.
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "APIRequestCount":
+            continue
+        status = doc.get("status", {}) or {}
+        removed = str(status.get("removedInRelease") or "").strip()
+        if not removed:
+            continue
+        count = status.get("requestCount")
+        if isinstance(count, (int, float)) and count <= 0:
+            continue
+        name = (doc.get("metadata", {}) or {}).get("name", "<unknown>")
+        agents = _top_user_agents(status)
+        agent_note = f" Seen from: {', '.join(agents)}." if agents else ""
+        if removed in _REMOVED_IN_5_0:
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "api-request-counts",
+                    f"API {name} is still in use and is removed in "
+                    "OpenShift 5.0.",
+                    "Calls to it will fail after the update — move the "
+                    "workloads calling it to the replacement API before "
+                    f"updating.{agent_note}",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    WARN,
+                    "api-request-counts",
+                    f"API {name} is still in use and is removed in "
+                    f"release {removed}.",
+                    "It still works in 5.0, but the move has a deadline — "
+                    f"migrate the workloads calling it.{agent_note}",
+                )
+            )
+    return findings
+
+
 def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=None):
     """Run every check over the inputs that were provided.
 
@@ -299,6 +372,7 @@ def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=No
         findings += check_subscriptions(manifests)
         findings += check_machineconfigs(manifests)
         findings += check_oc_mirror_v1(manifests)
+        findings += check_api_request_counts(manifests)
     return findings
 
 
