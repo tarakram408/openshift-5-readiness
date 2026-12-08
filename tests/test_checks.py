@@ -3,6 +3,7 @@ from ocp5ready.checks import (
     OK,
     WARN,
     Finding,
+    check_api_request_counts,
     check_cluster_extensions,
     check_deploymentconfigs,
     check_image_content_source_policies,
@@ -270,6 +271,104 @@ def test_run_checks_flags_oc_mirror_v1_via_manifests():
     assert len(findings) == 1
     assert findings[0].severity == WARN
     assert verdict(findings) == "READY WITH WARNINGS"
+
+
+# --- APIRequestCount ---------------------------------------------------------
+
+
+def _apirequestcount(name, removed=None, count=10, agents=None):
+    doc = {
+        "apiVersion": "apiserver.openshift.io/v1",
+        "kind": "APIRequestCount",
+        "metadata": {"name": name},
+        "spec": {"numberOfUsersToReport": 10},
+        "status": {},
+    }
+    if removed is not None:
+        doc["status"]["removedInRelease"] = removed
+    if count is not None:
+        doc["status"]["requestCount"] = count
+    if agents:
+        doc["status"]["last24h"] = [
+            {"byUser": [{"userAgent": a, "username": "system:u", "requestCount": 1} for a in agents]}
+        ]
+    return doc
+
+
+def test_api_removed_in_kubernetes_1_36_blocks():
+    # OpenShift 5.0 runs Kubernetes 1.36, so an API removed in 1.36 is gone in 5.0.
+    findings = check_api_request_counts(
+        [_apirequestcount("csistoragecapacities.v1beta1.storage.k8s.io", "1.36", 37,
+                          ["csi-external-provisioner/v5.0.0"])]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert findings[0].check == "api-request-counts"
+    assert "csi-external-provisioner" in findings[0].detail
+
+
+def test_api_removed_in_ocp_5_0_blocks():
+    findings = check_api_request_counts(
+        [_apirequestcount("widgets.v1.example.com", "5.0", 5)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+
+
+def test_api_removed_in_later_release_warns():
+    findings = check_api_request_counts(
+        [_apirequestcount("flowschemas.v1beta2.flowcontrol.apiserver.k8s.io", "1.38", 3)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "1.38" in findings[0].title
+
+
+def test_api_without_removed_in_release_is_clean():
+    assert check_api_request_counts(
+        [_apirequestcount("csistoragecapacities.v1.storage.k8s.io", None, 1204)]
+    ) == []
+
+
+def test_api_with_zero_requests_is_clean():
+    assert check_api_request_counts(
+        [_apirequestcount("flowschemas.v1beta2.flowcontrol.apiserver.k8s.io", "1.38", 0)]
+    ) == []
+
+
+def test_api_without_request_count_is_flagged():
+    # No requestCount recorded: assume it is in use rather than miss a removal.
+    findings = check_api_request_counts(
+        [_apirequestcount("csistoragecapacities.v1beta1.storage.k8s.io", "1.36", None)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+
+
+def test_non_apirequestcount_kind_is_clean():
+    doc = _apirequestcount("csistoragecapacities.v1beta1.storage.k8s.io", "1.36", 37)
+    doc["kind"] = "ConfigMap"
+    assert check_api_request_counts([doc]) == []
+
+
+def test_api_request_counts_from_list_document():
+    doc = {
+        "apiVersion": "apiserver.openshift.io/v1",
+        "kind": "APIRequestCountList",
+        "items": [_apirequestcount("csistoragecapacities.v1beta1.storage.k8s.io", "1.36", 37)],
+    }
+    findings = check_api_request_counts(doc)
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+
+
+def test_run_checks_flags_api_via_manifests():
+    findings = run_checks(
+        manifests=[_apirequestcount("csistoragecapacities.v1beta1.storage.k8s.io", "1.36", 37)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert verdict(findings) == "NOT READY"
 
 
 # --- Aggregation and verdict -------------------------------------------------
