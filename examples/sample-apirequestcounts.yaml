@@ -1,0 +1,66 @@
+# API request counts — one BLOCKER, one WARN, and two clean entries.
+#
+# `oc get apirequestcounts -o yaml` tracks which APIs workloads still call
+# and the release each one is removed in (status.removedInRelease).
+# CSIStorageCapacity v1beta1 was removed in Kubernetes 1.36, which is what
+# OpenShift 5.0 runs on, so a workload still calling it is a BLOCKER.
+# FlowSchema v1beta2 is removed in 1.38 — a WARN, still working in 5.0.
+# The v1 CSIStorageCapacity entry has no removedInRelease (clean), and the
+# PriorityLevelConfiguration v1beta2 entry has no recorded requests, so
+# nothing uses it (clean).
+#
+# Try it:  ocp5ready --manifests examples/sample-apirequestcounts.yaml
+apiVersion: apiserver.openshift.io/v1
+kind: APIRequestCount
+metadata:
+  name: csistoragecapacities.v1beta1.storage.k8s.io
+spec:
+  numberOfUsersToReport: 10
+status:
+  removedInRelease: "1.36"
+  requestCount: 37
+  last24h:
+    - byUser:
+        - byVerb:
+            - requestCount: 37
+              verb: list
+          requestCount: 37
+          userAgent: csi-external-provisioner/v5.0.0
+          username: system:serviceaccount:openshift-cluster-storage-operator:csi-provisioner
+---
+apiVersion: apiserver.openshift.io/v1
+kind: APIRequestCount
+metadata:
+  name: flowschemas.v1beta2.flowcontrol.apiserver.k8s.io
+spec:
+  numberOfUsersToReport: 10
+status:
+  removedInRelease: "1.38"
+  requestCount: 3
+  last24h:
+    - byUser:
+        - byVerb:
+            - requestCount: 3
+              verb: watch
+          requestCount: 3
+          userAgent: kube-controller-manager/v1.36.0
+          username: system:kube-controller-manager
+---
+apiVersion: apiserver.openshift.io/v1
+kind: APIRequestCount
+metadata:
+  name: csistoragecapacities.v1.storage.k8s.io
+spec:
+  numberOfUsersToReport: 10
+status:
+  requestCount: 1204
+---
+apiVersion: apiserver.openshift.io/v1
+kind: APIRequestCount
+metadata:
+  name: prioritylevelconfigurations.v1beta2.flowcontrol.apiserver.k8s.io
+spec:
+  numberOfUsersToReport: 10
+status:
+  removedInRelease: "1.38"
+  requestCount: 0
