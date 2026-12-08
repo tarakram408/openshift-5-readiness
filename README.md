@@ -39,9 +39,11 @@ oc get nodes -o yaml > nodes.yaml
 oc get machineconfig -o yaml > machineconfigs.yaml
 oc get subscription -A -o yaml > subscriptions.yaml
 oc get deploymentconfig -A -o yaml > manifests.yaml
+oc get apirequestcounts -o yaml > apirequestcounts.yaml
 
 ocp5ready --nodes nodes.yaml --machineconfigs machineconfigs.yaml \
-          --subscriptions subscriptions.yaml --manifests manifests.yaml
+          --subscriptions subscriptions.yaml --manifests manifests.yaml \
+          --manifests apirequestcounts.yaml
 ```
 
 `--manifests` is repeatable and accepts any multi-document YAML — exported
@@ -65,6 +67,7 @@ Try it on the bundled samples:
 ocp5ready --nodes examples/sample-nodes.yaml \
           --manifests examples/sample-manifests.yaml \
           --manifests examples/sample-imagesetconfig-v1.yaml \
+          --manifests examples/sample-apirequestcounts.yaml \
           --subscriptions examples/sample-subscriptions.yaml \
           --machineconfigs examples/sample-machineconfig-runc.yaml
 ```
@@ -72,6 +75,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 ```
 [BLOCKER] (subscriptions) Node Observability Operator is still installed (openshift-operators/node-observability-operator).
   It was removed in OpenShift 5.0. Uninstall it before updating, or the update can fail.
+[BLOCKER] (api-request-counts) API csistoragecapacities.v1beta1.storage.k8s.io is still in use and is removed in OpenShift 5.0.
+  Calls to it will fail after the update — move the workloads calling it to the replacement API before updating. Seen from: csi-external-provisioner/v5.0.0.
 [WARN] (nodes) Node node-1 still uses the deprecated beta topology label(s): failure-domain.beta.kubernetes.io/zone.
   Switch to topology.kubernetes.io/zone and topology.kubernetes.io/region — anything selecting on the beta labels should be updated to match.
 [WARN] (nodes) Node node-1 runs RHCOS 9.x (Red Hat Enterprise Linux CoreOS 9.6.20250804-0 (Plow)).
@@ -88,10 +93,12 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   OLM v1 ignores that field in OpenShift 5.0, so the extension may run with a different identity than you expect. Remove the field and configure the service account the OLM v1 way.
 [WARN] (oc-mirror-v1) oc-mirror v1 config ImageSetConfiguration mirror-config (apiVersion mirror.openshift.io/v1alpha2).
   The oc-mirror v1 plugin is deprecated. Migrate this file to v2 before relying on it again: change apiVersion to mirror.openshift.io/v2alpha1, remove storageConfig, and use explicit registry hostnames in additionalImages. Run it with `oc mirror --v2` afterwards.
+[WARN] (api-request-counts) API flowschemas.v1beta2.flowcontrol.apiserver.k8s.io is still in use and is removed in release 1.38.
+  It still works in 5.0, but the move has a deadline — migrate the workloads calling it. Seen from: kube-controller-manager/v1.36.0.
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 1 blocker(s), 8 warning(s), 1 OK.
+Summary: 2 blocker(s), 9 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -100,6 +107,8 @@ OpenShift 5.0 readiness: NOT READY
 | Check | Severity | What to do |
 |---|---|---|
 | Node Observability Operator still installed (a `Subscription` for `node-observability-operator`) | BLOCKER | It was **removed** in 5.0 — uninstall it before updating. |
+| API still in use that is removed in 5.0 (an `APIRequestCount` with `status.removedInRelease` of `1.36` or `5.0`) | BLOCKER | Calls to it fail after the update — move the workload to the replacement API first. The finding names the `userAgent`(s) calling it. |
+| API still in use that is removed in a later release (`status.removedInRelease` set to anything else) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
 | `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |
 | `ImageContentSourcePolicy` | WARN | Deprecated in 5.0 — switch to `ImageDigestMirrorSet` / `ImageTagMirrorSet`. |
 | `PolicyGenTemplate` | WARN | Deprecated in 5.0 — move to `PolicyGenerator`. |
