@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- New check: APIs still in use that are scheduled for removal
+  (`APIRequestCount` resources from `oc get apirequestcounts -o yaml`).
+  An API whose `status.removedInRelease` is `1.36` (the Kubernetes
+  version OpenShift 5.0 runs on) or `5.0` is a BLOCKER — calls to it
+  fail after the update. One removed in a later release is a warning.
+  Entries with no recorded requests (`requestCount` 0) are not flagged,
+  and the finding names the top `userAgent`(s) calling the API so the
+  workload can be found. Also fetched by `--live`.
+- New example: `examples/sample-apirequestcounts.yaml` — one BLOCKER
+  (CSIStorageCapacity v1beta1, removed in Kubernetes 1.36), one WARN
+  (FlowSchema v1beta2, removed in 1.38), and two clean entries.
+
+## 0.2.0 — 2026-12-04
+
 - New check: oc-mirror v1 config files (`ImageSetConfiguration` and
   `DeleteImageSetConfiguration` with `apiVersion
   mirror.openshift.io/v1alpha2`) are now flagged as a warning — the v1
