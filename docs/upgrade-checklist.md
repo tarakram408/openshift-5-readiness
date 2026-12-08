@@ -34,6 +34,8 @@ split the work into two projects:
       moves.
 - [ ] Check the APIs your workloads use against the 5.0 release notes
       (`oc get apirequestcounts` shows APIs scheduled for removal).
+      `ocp5ready` flags these from the same output: an API removed in
+      5.0 is a BLOCKER, one removed in a later release is a warning.
 - [ ] Confirm the update channel offers 5.0: you want **stable-5.0** for
       production.
 - [ ] Agree the maintenance window and the rollback reality: an in-place
