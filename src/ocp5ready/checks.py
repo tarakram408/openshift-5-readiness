@@ -350,6 +350,122 @@ def check_api_request_counts(docs):
     return findings
 
 
+def _condition(doc, cond_type):
+    """The status.conditions entry of the given type, or None."""
+    for cond in (doc.get("status", {}) or {}).get("conditions") or []:
+        if isinstance(cond, dict) and cond.get("type") == cond_type:
+            return cond
+    return None
+
+
+def _condition_note(cond):
+    """Reason + message from a condition, collapsed to one line."""
+    parts = []
+    if cond.get("reason"):
+        parts.append(f"Reason: {cond['reason']}.")
+    if cond.get("message"):
+        parts.append(" ".join(str(cond["message"]).split()))
+    return " ".join(parts)
+
+
+# A channel pinned to a 4.x minor (stable-4.22, fast-4.21, eus-4.20, ...)
+# will never offer the 5.0 update; the channel has to move first.
+_CHANNEL_4X_RE = re.compile(r"-4\.\d+$")
+
+
+def check_cluster_version(docs):
+    """The cluster's own update gates, from `oc get clusterversion -o yaml`.
+
+    The ClusterVersion resource is where OpenShift itself says whether an
+    update may proceed:
+      - Upgradeable=False is a BLOCKER: the Cluster Version Operator
+        prevents minor-version updates (4.22 -> 5.0 included) until the
+        reason in the condition message is dealt with — commonly an
+        administrator acknowledgement that removed APIs were checked.
+      - Failing=True is a BLOCKER: the cluster cannot reach its desired
+        state and needs an administrator before any update.
+      - Progressing=True is a WARN: an update is already in flight; let
+        it finish (or fail) before planning the next one.
+      - RetrievedUpdates=False is a WARN: available updates could not be
+        retrieved, so the 5.0 update may not even be visible yet.
+      - A channel pinned to 4.x (stable-4.22 and friends) is a WARN: it
+        will never offer 5.0 — switch to stable-5.0 when ready.
+    Missing conditions are not flagged: absent/Unknown Upgradeable means
+    updates are allowed, and nothing is assumed beyond the input.
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "ClusterVersion":
+            continue
+        upgradeable = _condition(doc, "Upgradeable")
+        if upgradeable and str(upgradeable.get("status")) == "False":
+            note = _condition_note(upgradeable)
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "cluster-version",
+                    "ClusterVersion reports Upgradeable=False — minor-version "
+                    "updates are blocked.",
+                    "The Cluster Version Operator will not allow the update "
+                    "to 5.0 until this is resolved. Read the condition, fix "
+                    "or acknowledge what it names, and confirm Upgradeable "
+                    f"clears before updating. {note}".strip(),
+                )
+            )
+        failing = _condition(doc, "Failing")
+        if failing and str(failing.get("status")) == "True":
+            note = _condition_note(failing)
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "cluster-version",
+                    "ClusterVersion reports Failing=True — the cluster cannot "
+                    "reach its desired state.",
+                    "Fix the failing condition first; starting the 5.0 "
+                    f"update on an unhealthy cluster compounds the problem. {note}".strip(),
+                )
+            )
+        progressing = _condition(doc, "Progressing")
+        if progressing and str(progressing.get("status")) == "True":
+            note = _condition_note(progressing)
+            findings.append(
+                Finding(
+                    WARN,
+                    "cluster-version",
+                    "ClusterVersion reports Progressing=True — an update is "
+                    "already in flight.",
+                    "Let the current update finish (or fail and be fixed) "
+                    f"before planning the move to 5.0. {note}".strip(),
+                )
+            )
+        retrieved = _condition(doc, "RetrievedUpdates")
+        if retrieved and str(retrieved.get("status")) == "False":
+            note = _condition_note(retrieved)
+            findings.append(
+                Finding(
+                    WARN,
+                    "cluster-version",
+                    "ClusterVersion reports RetrievedUpdates=False — available "
+                    "updates could not be retrieved.",
+                    "The 5.0 update may not be visible until retrieval works "
+                    "again; check the upstream/update service reachability "
+                    f"and the channel. {note}".strip(),
+                )
+            )
+        channel = str((doc.get("spec", {}) or {}).get("channel") or "").strip()
+        if channel and _CHANNEL_4X_RE.search(channel):
+            findings.append(
+                Finding(
+                    WARN,
+                    "cluster-version",
+                    f"Update channel is {channel}, pinned to a 4.x minor.",
+                    "That channel will never offer OpenShift 5.0. Switch to "
+                    "stable-5.0 when you are ready to take the update.",
+                )
+            )
+    return findings
+
+
 def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=None):
     """Run every check over the inputs that were provided.
 
@@ -373,6 +489,7 @@ def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=No
         findings += check_machineconfigs(manifests)
         findings += check_oc_mirror_v1(manifests)
         findings += check_api_request_counts(manifests)
+        findings += check_cluster_version(manifests)
     return findings
 
 

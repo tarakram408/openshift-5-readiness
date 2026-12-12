@@ -31,8 +31,8 @@ _LIVE = [
     ("manifests", ["get", "policygentemplate", "-A", "-o", "yaml"]),
     ("subscriptions", ["get", "subscription", "-A", "-o", "yaml"]),
     ("machineconfigs", ["get", "machineconfig", "-o", "yaml"]),
-  ("manifests", ["get", "apirequestcounts", "-o", "yaml"]),
-  
+    ("manifests", ["get", "apirequestcounts", "-o", "yaml"]),
+    ("manifests", ["get", "clusterversion", "-o", "yaml"]),
 ]
 
 _ORDER = {BLOCKER: 0, WARN: 1, OK: 2}
