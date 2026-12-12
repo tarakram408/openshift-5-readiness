@@ -27,7 +27,8 @@ split the work into two projects:
 - [ ] Check for **admin-ack gates**: some updates require an administrator
       acknowledgement before they proceed (`oc get clusterversion` and the
       update path in the console show them). Acknowledge deliberately, not
-      by reflex.
+      by reflex. (`ocp5ready` flags `Upgradeable=False` from
+      `oc get clusterversion -o yaml` as a BLOCKER, with the reason.)
 - [ ] Check the **optional operators** you run (logging, GitOps, service
       mesh, virtualization, third-party): each one needs a version that
       supports 5.0, ideally updated or confirmed ready *before* the platform
@@ -37,7 +38,8 @@ split the work into two projects:
       `ocp5ready` flags these from the same output: an API removed in
       5.0 is a BLOCKER, one removed in a later release is a warning.
 - [ ] Confirm the update channel offers 5.0: you want **stable-5.0** for
-      production.
+      production. A channel pinned to 4.x (`stable-4.22`) never offers
+      5.0 — `ocp5ready` warns on it from the same ClusterVersion input.
 - [ ] Agree the maintenance window and the rollback reality: an in-place
       update can be paused and, in the early stages, backed out — plan who
       makes that call and on what evidence.
