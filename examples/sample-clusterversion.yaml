@@ -1,0 +1,34 @@
+# Sample ClusterVersion, as from: oc get clusterversion -o yaml
+# This cluster is not ready to update: Upgradeable=False (an administrator
+# acknowledgement is still owed) and the channel is pinned to 4.22, which
+# will never offer 5.0.
+apiVersion: config.openshift.io/v1
+kind: ClusterVersion
+metadata:
+  name: version
+spec:
+  channel: stable-4.22
+status:
+  conditions:
+    - type: Available
+      status: "True"
+      reason: AsExpected
+      message: Done applying 4.22.3
+    - type: Progressing
+      status: "False"
+      reason: AsExpected
+      message: Cluster version is 4.22.3
+    - type: Failing
+      status: "False"
+      reason: AsExpected
+      message: Cluster version is 4.22.3
+    - type: RetrievedUpdates
+      status: "True"
+      message: Retrieved 4.22.4 updates from channel stable-4.22
+    - type: Upgradeable
+      status: "False"
+      reason: AdminAckRequired
+      message: >-
+        Kubernetes 1.36 and therefore OpenShift 5.0 remove several APIs
+        which require admin consideration. Evaluate workloads for removed
+        APIs, then provide the administrator acknowledgement.
