@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- New check: the cluster's own update gates, from
+  `oc get clusterversion -o yaml`. `Upgradeable=False` and
+  `Failing=True` are BLOCKERs — the Cluster Version Operator will not
+  allow (or the cluster cannot safely take) the minor-version update
+  until the condition's reason/message is resolved, commonly the
+  administrator acknowledgement that removed APIs were checked.
+  `Progressing=True` (an update is already in flight),
+  `RetrievedUpdates=False` (available updates could not be retrieved),
+  and an update channel pinned to a 4.x minor (`stable-4.22` and
+  friends — it will never offer 5.0; switch to `stable-5.0`) are
+  warnings. Missing/`Unknown` conditions are not flagged. Also fetched
+  by `--live`.
+- New example: `examples/sample-clusterversion.yaml` — a cluster with
+  `Upgradeable=False` (`AdminAckRequired`) on the `stable-4.22`
+  channel.
+- Fixed the indentation of the `apirequestcounts` entry in the
+  `--live` fetch list in `cli.py`.
+
+## 0.3.0 — 2026-12-08
+
 - New check: APIs still in use that are scheduled for removal
   (`APIRequestCount` resources from `oc get apirequestcounts -o yaml`).
   An API whose `status.removedInRelease` is `1.36` (the Kubernetes
