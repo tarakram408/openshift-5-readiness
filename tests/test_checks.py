@@ -5,6 +5,7 @@ from ocp5ready.checks import (
     Finding,
     check_api_request_counts,
     check_cluster_extensions,
+    check_cluster_version,
     check_deploymentconfigs,
     check_image_content_source_policies,
     check_machineconfigs,
@@ -368,6 +369,114 @@ def test_run_checks_flags_api_via_manifests():
     )
     assert len(findings) == 1
     assert findings[0].severity == BLOCKER
+    assert verdict(findings) == "NOT READY"
+
+
+# --- ClusterVersion ----------------------------------------------------------
+
+
+def _clusterversion(conditions=None, channel=None):
+    doc = {
+        "apiVersion": "config.openshift.io/v1",
+        "kind": "ClusterVersion",
+        "metadata": {"name": "version"},
+        "spec": {},
+        "status": {"conditions": conditions or []},
+    }
+    if channel is not None:
+        doc["spec"]["channel"] = channel
+    return doc
+
+
+def _cond(cond_type, status, reason=None, message=None):
+    cond = {"type": cond_type, "status": status}
+    if reason:
+        cond["reason"] = reason
+    if message:
+        cond["message"] = message
+    return cond
+
+
+def test_upgradeable_false_blocks_with_reason_and_message():
+    docs = [
+        _clusterversion(
+            [_cond("Upgradeable", "False", "AdminAckRequired",
+                   "Kubernetes 1.36 removes several APIs.\nPlease check workloads.")],
+            channel="stable-5.0",
+        )
+    ]
+    findings = check_cluster_version(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert findings[0].check == "cluster-version"
+    assert "AdminAckRequired" in findings[0].detail
+    assert "Kubernetes 1.36 removes several APIs. Please check" in findings[0].detail
+
+
+def test_upgradeable_true_or_missing_is_clean():
+    assert check_cluster_version(
+        [_clusterversion([_cond("Upgradeable", "True")], channel="stable-5.0")]
+    ) == []
+    # Absent/Unknown Upgradeable means updates are allowed; do not flag.
+    assert check_cluster_version([_clusterversion([], channel="stable-5.0")]) == []
+    assert check_cluster_version(
+        [_clusterversion([_cond("Upgradeable", "Unknown")], channel="stable-5.0")]
+    ) == []
+
+
+def test_failing_true_blocks():
+    docs = [_clusterversion([_cond("Failing", "True", "ClusterOperatorDegraded")],
+                             channel="stable-5.0")]
+    findings = check_cluster_version(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "ClusterOperatorDegraded" in findings[0].detail
+
+
+def test_progressing_true_warns():
+    docs = [_clusterversion([_cond("Progressing", "True", "WorkingTowards",
+                                    "Working towards 4.22.3")], channel="stable-5.0")]
+    findings = check_cluster_version(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "Working towards 4.22.3" in findings[0].detail
+
+
+def test_retrieved_updates_false_warns():
+    docs = [_clusterversion([_cond("RetrievedUpdates", "False", "RemoteFailed")],
+                             channel="stable-5.0")]
+    findings = check_cluster_version(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "RemoteFailed" in findings[0].detail
+
+
+def test_channel_pinned_to_4x_warns():
+    for channel in ("stable-4.22", "fast-4.21", "eus-4.20"):
+        findings = check_cluster_version([_clusterversion([], channel=channel)])
+        assert len(findings) == 1, channel
+        assert findings[0].severity == WARN
+        assert channel in findings[0].title
+        assert "stable-5.0" in findings[0].detail
+
+
+def test_channel_5_0_or_missing_is_clean():
+    assert check_cluster_version([_clusterversion([], channel="stable-5.0")]) == []
+    assert check_cluster_version([_clusterversion([])]) == []
+
+
+def test_non_clusterversion_kind_is_clean():
+    doc = _clusterversion([_cond("Upgradeable", "False")], channel="stable-4.22")
+    doc["kind"] = "ConfigMap"
+    assert check_cluster_version([doc]) == []
+
+
+def test_run_checks_flags_clusterversion_via_manifests():
+    findings = run_checks(
+        manifests=[_clusterversion([_cond("Upgradeable", "False", "AdminAckRequired")],
+                                   channel="stable-4.22")]
+    )
+    assert [f.severity for f in findings] == [BLOCKER, WARN]
     assert verdict(findings) == "NOT READY"
 
 
