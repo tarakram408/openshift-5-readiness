@@ -33,6 +33,8 @@ _LIVE = [
     ("machineconfigs", ["get", "machineconfig", "-o", "yaml"]),
     ("manifests", ["get", "apirequestcounts", "-o", "yaml"]),
     ("manifests", ["get", "clusterversion", "-o", "yaml"]),
+    ("manifests", ["get", "clusteroperators", "-o", "yaml"]),
+    ("manifests", ["get", "machineconfigpools", "-o", "yaml"]),
 ]
 
 _ORDER = {BLOCKER: 0, WARN: 1, OK: 2}

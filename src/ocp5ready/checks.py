@@ -466,6 +466,189 @@ def check_cluster_version(docs):
     return findings
 
 
+def check_cluster_operators(docs):
+    """Cluster operators that are not healthy, from `oc get clusteroperators`.
+
+    The upgrade checklist's first gate: every cluster operator Available,
+    none Degraded, before the platform moves.
+      - Degraded=True or Available=False is a BLOCKER: part of the
+        operand is non-functional and needs an administrator — updating
+        on top of it compounds the problem. (Both at once is one
+        finding, not two.)
+      - Upgradeable=False is a BLOCKER: the operator says it is not
+        safe to update in the current cluster state, and the Cluster
+        Version Operator holds minor-version updates for it.
+        True/Unknown/missing allows updates and is not flagged.
+      - Progressing=True is a WARN: the operator is mid-rollout; let
+        it settle before starting the 5.0 update.
+    A healthy operator (Available, not Degraded, not Progressing)
+    produces no finding — there are dozens of them, and OK spam would
+    bury the findings that matter. Missing conditions are not flagged.
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "ClusterOperator":
+            continue
+        name = (doc.get("metadata", {}) or {}).get("name", "<unknown>")
+        degraded = _condition(doc, "Degraded")
+        available = _condition(doc, "Available")
+        is_degraded = degraded and str(degraded.get("status")) == "True"
+        is_unavailable = available and str(available.get("status")) == "False"
+        if is_degraded or is_unavailable:
+            states = []
+            if is_degraded:
+                states.append("Degraded=True")
+            if is_unavailable:
+                states.append("Available=False")
+            notes = " ".join(
+                note
+                for note in (
+                    _condition_note(degraded) if is_degraded else "",
+                    _condition_note(available) if is_unavailable else "",
+                )
+                if note
+            )
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "cluster-operators",
+                    f"Cluster operator {name} is not healthy "
+                    f"({', '.join(states)}).",
+                    "Fix this operator before updating to 5.0 — part of "
+                    "its operand is non-functional and needs an "
+                    f"administrator, and the update will not fix it. {notes}".strip(),
+                )
+            )
+        upgradeable = _condition(doc, "Upgradeable")
+        if upgradeable and str(upgradeable.get("status")) == "False":
+            note = _condition_note(upgradeable)
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "cluster-operators",
+                    f"Cluster operator {name} reports Upgradeable=False.",
+                    "The operator says it is not safe to update in the "
+                    "current cluster state, so the minor-version update "
+                    "to 5.0 is held until this clears. "
+                    f"{note}".strip(),
+                )
+            )
+        progressing = _condition(doc, "Progressing")
+        if (
+            progressing
+            and str(progressing.get("status")) == "True"
+            and not (is_degraded or is_unavailable)
+        ):
+            note = _condition_note(progressing)
+            findings.append(
+                Finding(
+                    WARN,
+                    "cluster-operators",
+                    f"Cluster operator {name} reports Progressing=True — "
+                    "it is mid-rollout.",
+                    "Let it settle to Available and not Progressing "
+                    f"before starting the 5.0 update. {note}".strip(),
+                )
+            )
+    return findings
+
+
+def check_machine_config_pools(docs):
+    """Machine config pools that are not settled, from `oc get mcp -o yaml`.
+
+    The checklist's second gate: every pool Updated, none degraded,
+    before the platform moves (nodes reboot as pools roll).
+      - Degraded=True, or a non-zero degradedMachineCount, is a
+        BLOCKER: at least one node failed to apply its config, and
+        the update rolls new configs onto the same pool.
+      - Updating=True is a WARN: the pool is mid-rollout; wait for
+        Updated before starting the 5.0 update.
+      - Updated=False (and not Updating or Degraded) is a WARN: the
+        pool has not applied its current config yet.
+      - spec.paused is a WARN: a paused pool does not roll out
+        config changes, so its nodes would not take the update's
+        node configs until it is unpaused — unpause it, or make the
+        pause a deliberate, scheduled part of the update plan.
+    A settled pool produces no finding. Missing conditions are not
+    flagged beyond the degraded count, which stands on its own.
+    """
+    findings = []
+    for doc in _iter_docs(docs):
+        if doc.get("kind") != "MachineConfigPool":
+            continue
+        name = (doc.get("metadata", {}) or {}).get("name", "<unknown>")
+        status = doc.get("status", {}) or {}
+        degraded = _condition(doc, "Degraded")
+        is_degraded = degraded and str(degraded.get("status")) == "True"
+        degraded_count = status.get("degradedMachineCount")
+        has_degraded_nodes = (
+            isinstance(degraded_count, (int, float)) and degraded_count > 0
+        )
+        if is_degraded or has_degraded_nodes:
+            count_note = (
+                f" {int(degraded_count)} node(s) are degraded."
+                if has_degraded_nodes
+                else ""
+            )
+            note = _condition_note(degraded) if is_degraded else ""
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "machine-config-pools",
+                    f"Machine config pool {name} is degraded.",
+                    "At least one node failed to apply its machine "
+                    "config. Fix the degraded node(s) before updating "
+                    f"to 5.0 — the update rolls new configs onto this "
+                    f"pool.{count_note} {note}".strip(),
+                )
+            )
+        updating = _condition(doc, "Updating")
+        is_updating = updating and str(updating.get("status")) == "True"
+        if is_updating and not (is_degraded or has_degraded_nodes):
+            findings.append(
+                Finding(
+                    WARN,
+                    "machine-config-pools",
+                    f"Machine config pool {name} is still Updating.",
+                    "The pool is mid-rollout and its nodes are "
+                    "rebooting. Wait for it to report Updated before "
+                    "starting the 5.0 update.",
+                )
+            )
+        updated = _condition(doc, "Updated")
+        if (
+            updated
+            and str(updated.get("status")) == "False"
+            and not is_updating
+            and not (is_degraded or has_degraded_nodes)
+        ):
+            findings.append(
+                Finding(
+                    WARN,
+                    "machine-config-pools",
+                    f"Machine config pool {name} is not Updated.",
+                    "The pool has not applied its current machine "
+                    "config yet. Let it finish (or find out why it "
+                    "has not) before starting the 5.0 update.",
+                )
+            )
+        if (doc.get("spec", {}) or {}).get("paused"):
+            findings.append(
+                Finding(
+                    WARN,
+                    "machine-config-pools",
+                    f"Machine config pool {name} is paused "
+                    "(spec.paused).",
+                    "A paused pool does not roll out config changes, "
+                    "so its nodes would not take the update's node "
+                    "configs. Unpause it before updating, or make "
+                    "the pause a deliberate part of the update plan "
+                    "with an unpause step scheduled.",
+                )
+            )
+    return findings
+
+
 def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=None):
     """Run every check over the inputs that were provided.
 
@@ -490,6 +673,8 @@ def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=No
         findings += check_oc_mirror_v1(manifests)
         findings += check_api_request_counts(manifests)
         findings += check_cluster_version(manifests)
+        findings += check_cluster_operators(manifests)
+        findings += check_machine_config_pools(manifests)
     return findings
 
 
