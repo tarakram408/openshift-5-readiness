@@ -7,7 +7,8 @@ YAML you would get from `oc get ... -o yaml`, or a whole GitOps repo, and it
 flags the things that block or complicate the in-place update from
 OpenShift 4.22 to 5.0 (GA November 3, 2026, on Kubernetes 1.36): the
 operator that was *removed* in 5.0, the APIs and fields that were
-*deprecated*, nodes still on RHCOS 9.x, and MachineConfigs still pinning
+*deprecated*, cluster operators and machine config pools that are not
+settled, nodes still on RHCOS 9.x, and MachineConfigs still pinning
 the runC runtime.
 
 Every finding is a `BLOCKER`, `WARN`, or `OK` line with a plain-English
@@ -41,10 +42,14 @@ oc get subscription -A -o yaml > subscriptions.yaml
 oc get deploymentconfig -A -o yaml > manifests.yaml
 oc get apirequestcounts -o yaml > apirequestcounts.yaml
 oc get clusterversion -o yaml > clusterversion.yaml
+oc get clusteroperators -o yaml > clusteroperators.yaml
+oc get machineconfigpools -o yaml > machineconfigpools.yaml
 
 ocp5ready --nodes nodes.yaml --machineconfigs machineconfigs.yaml \
           --subscriptions subscriptions.yaml --manifests manifests.yaml \
-          --manifests apirequestcounts.yaml --manifests clusterversion.yaml
+          --manifests apirequestcounts.yaml --manifests clusterversion.yaml \
+          --manifests clusteroperators.yaml \
+          --manifests machineconfigpools.yaml
 ```
 
 `--manifests` is repeatable and accepts any multi-document YAML — exported
@@ -70,6 +75,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
           --manifests examples/sample-imagesetconfig-v1.yaml \
           --manifests examples/sample-apirequestcounts.yaml \
           --manifests examples/sample-clusterversion.yaml \
+          --manifests examples/sample-clusteroperators.yaml \
+          --manifests examples/sample-machineconfigpools.yaml \
           --subscriptions examples/sample-subscriptions.yaml \
           --machineconfigs examples/sample-machineconfig-runc.yaml
 ```
@@ -81,6 +88,10 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   Calls to it will fail after the update — move the workloads calling it to the replacement API before updating. Seen from: csi-external-provisioner/v5.0.0.
 [BLOCKER] (cluster-version) ClusterVersion reports Upgradeable=False — minor-version updates are blocked.
   The Cluster Version Operator will not allow the update to 5.0 until this is resolved. Read the condition, fix or acknowledge what it names, and confirm Upgradeable clears before updating. Reason: AdminAckRequired. Kubernetes 1.36 and therefore OpenShift 5.0 remove several APIs which require admin consideration. Evaluate workloads for removed APIs, then provide the administrator acknowledgement.
+[BLOCKER] (cluster-operators) Cluster operator ingress is not healthy (Degraded=True, Available=False).
+  Fix this operator before updating to 5.0 — part of its operand is non-functional and needs an administrator, and the update will not fix it. Reason: IngressDegraded. Some ingress pods are not ready. Reason: IngressUnavailable. The default ingress controller is not available.
+[BLOCKER] (machine-config-pools) Machine config pool worker is degraded.
+  At least one node failed to apply its machine config. Fix the degraded node(s) before updating to 5.0 — the update rolls new configs onto this pool. 1 node(s) are degraded. Reason: NodeDegraded. Node worker-3 failed to apply its config.
 [WARN] (nodes) Node node-1 still uses the deprecated beta topology label(s): failure-domain.beta.kubernetes.io/zone.
   Switch to topology.kubernetes.io/zone and topology.kubernetes.io/region — anything selecting on the beta labels should be updated to match.
 [WARN] (nodes) Node node-1 runs RHCOS 9.x (Red Hat Enterprise Linux CoreOS 9.6.20250804-0 (Plow)).
@@ -101,10 +112,14 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   It still works in 5.0, but the move has a deadline — migrate the workloads calling it. Seen from: kube-controller-manager/v1.36.0.
 [WARN] (cluster-version) Update channel is stable-4.22, pinned to a 4.x minor.
   That channel will never offer OpenShift 5.0. Switch to stable-5.0 when you are ready to take the update.
+[WARN] (cluster-operators) Cluster operator monitoring reports Progressing=True — it is mid-rollout.
+  Let it settle to Available and not Progressing before starting the 5.0 update. Reason: RollingOut. Rolling out the new prometheus image.
+[WARN] (machine-config-pools) Machine config pool master is still Updating.
+  The pool is mid-rollout and its nodes are rebooting. Wait for it to report Updated before starting the 5.0 update.
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 3 blocker(s), 10 warning(s), 1 OK.
+Summary: 5 blocker(s), 12 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -116,6 +131,10 @@ OpenShift 5.0 readiness: NOT READY
 | API still in use that is removed in 5.0 (an `APIRequestCount` with `status.removedInRelease` of `1.36` or `5.0`) | BLOCKER | Calls to it fail after the update — move the workload to the replacement API first. The finding names the `userAgent`(s) calling it. |
 | `ClusterVersion` with `Upgradeable=False` or `Failing=True` | BLOCKER | The cluster's own update gate is closed — resolve or acknowledge what the condition message names (often the removed-API admin ack) before updating. |
 | `ClusterVersion` `Progressing=True`, `RetrievedUpdates=False`, or a channel pinned to 4.x (`stable-4.22`) | WARN | Let the in-flight update finish / fix update retrieval / switch to `stable-5.0` — a 4.x channel never offers 5.0. |
+| `ClusterOperator` with `Degraded=True`, `Available=False`, or `Upgradeable=False` | BLOCKER | The operator is not healthy, or says it is not safe to update — fix it before updating; the update will not fix it for you. |
+| `ClusterOperator` with `Progressing=True` | WARN | Mid-rollout — let it settle before starting the update. Healthy operators produce no finding. |
+| `MachineConfigPool` degraded (`Degraded=True` or `degradedMachineCount` above 0) | BLOCKER | A node failed to apply its config — fix it before the update rolls new configs onto the pool. |
+| `MachineConfigPool` `Updating=True`, not `Updated`, or paused (`spec.paused`) | WARN | Wait for the pool to settle; a paused pool does not roll out config changes, so unpause it or schedule the unpause. |
 | API still in use that is removed in a later release (`status.removedInRelease` set to anything else) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
 | `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |
 | `ImageContentSourcePolicy` | WARN | Deprecated in 5.0 — switch to `ImageDigestMirrorSet` / `ImageTagMirrorSet`. |

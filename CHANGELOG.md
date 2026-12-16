@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- New checks: cluster operators and machine config pools that are not
+  settled, from `oc get clusteroperators -o yaml` and
+  `oc get machineconfigpools -o yaml` (both also fetched by `--live`).
+  A `ClusterOperator` with `Degraded=True`, `Available=False`, or
+  `Upgradeable=False` is a BLOCKER; `Progressing=True` is a warning,
+  and healthy operators produce no finding. A `MachineConfigPool`
+  that is degraded (`Degraded=True` or a non-zero
+  `degradedMachineCount`) is a BLOCKER; a pool still `Updating`, not
+  `Updated`, or paused (`spec.paused` — it does not roll out config
+  changes) is a warning.
+- New examples: `examples/sample-clusteroperators.yaml` (degraded
+  ingress, progressing monitoring, healthy authentication) and
+  `examples/sample-machineconfigpools.yaml` (degraded worker pool,
+  updating master pool).
+
+## 0.4.0 — 2026-12-12
+
 - New check: the cluster's own update gates, from
   `oc get clusterversion -o yaml`. `Upgradeable=False` and
   `Failing=True` are BLOCKERs — the Cluster Version Operator will not
