@@ -1,0 +1,54 @@
+# Sample machine config pools, as from: oc get machineconfigpools -o yaml
+# The worker pool is degraded — one node failed to apply its config
+# (a BLOCKER). The master pool is mid-rollout (a warning).
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfigPoolList
+items:
+  - apiVersion: machineconfiguration.openshift.io/v1
+    kind: MachineConfigPool
+    metadata:
+      name: master
+    spec:
+      paused: false
+    status:
+      machineCount: 3
+      readyMachineCount: 2
+      updatedMachineCount: 2
+      degradedMachineCount: 0
+      conditions:
+        - type: Updated
+          status: "False"
+          reason: ""
+          message: ""
+        - type: Updating
+          status: "True"
+          reason: ""
+          message: ""
+        - type: Degraded
+          status: "False"
+          reason: ""
+          message: ""
+  - apiVersion: machineconfiguration.openshift.io/v1
+    kind: MachineConfigPool
+    metadata:
+      name: worker
+    spec:
+      paused: false
+    status:
+      machineCount: 4
+      readyMachineCount: 3
+      updatedMachineCount: 3
+      degradedMachineCount: 1
+      conditions:
+        - type: Updated
+          status: "False"
+          reason: ""
+          message: ""
+        - type: Updating
+          status: "True"
+          reason: ""
+          message: ""
+        - type: Degraded
+          status: "True"
+          reason: NodeDegraded
+          message: Node worker-3 failed to apply its config.

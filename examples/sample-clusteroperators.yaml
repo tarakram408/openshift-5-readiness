@@ -1,0 +1,73 @@
+# Sample cluster operators, as from: oc get clusteroperators -o yaml
+# Trimmed to three: ingress is degraded and unavailable (a BLOCKER),
+# monitoring is mid-rollout (a warning), authentication is healthy and
+# produces no finding.
+apiVersion: config.openshift.io/v1
+kind: ClusterOperatorList
+items:
+  - apiVersion: config.openshift.io/v1
+    kind: ClusterOperator
+    metadata:
+      name: ingress
+    status:
+      conditions:
+        - type: Available
+          status: "False"
+          reason: IngressUnavailable
+          message: The default ingress controller is not available.
+        - type: Progressing
+          status: "True"
+          reason: Reconciling
+          message: Reconciling the default ingress controller.
+        - type: Degraded
+          status: "True"
+          reason: IngressDegraded
+          message: Some ingress pods are not ready.
+        - type: Upgradeable
+          status: "True"
+          reason: AsExpected
+          message: Ingress is upgradeable.
+  - apiVersion: config.openshift.io/v1
+    kind: ClusterOperator
+    metadata:
+      name: monitoring
+    status:
+      conditions:
+        - type: Available
+          status: "True"
+          reason: AsExpected
+          message: Monitoring is available.
+        - type: Progressing
+          status: "True"
+          reason: RollingOut
+          message: Rolling out the new prometheus image.
+        - type: Degraded
+          status: "False"
+          reason: AsExpected
+          message: Monitoring is not degraded.
+        - type: Upgradeable
+          status: "True"
+          reason: AsExpected
+          message: Monitoring is upgradeable.
+  - apiVersion: config.openshift.io/v1
+    kind: ClusterOperator
+    metadata:
+      name: authentication
+    status:
+      conditions:
+        - type: Available
+          status: "True"
+          reason: AsExpected
+          message: Authentication is available.
+        - type: Progressing
+          status: "False"
+          reason: AsExpected
+          message: Authentication is not progressing.
+        - type: Degraded
+          status: "False"
+          reason: AsExpected
+          message: Authentication is not degraded.
+        - type: Upgradeable
+          status: "True"
+          reason: AsExpected
+          message: Authentication is upgradeable.
