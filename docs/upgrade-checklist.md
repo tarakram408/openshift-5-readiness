@@ -14,9 +14,13 @@ split the work into two projects:
 - [ ] Take an etcd backup and **verify it** (a backup you have not checked
       is a hope, not a backup).
 - [ ] All cluster operators are **Available** and none are **Degraded**:
-      `oc get clusteroperators`
+      `oc get clusteroperators` (`ocp5ready` flags a degraded,
+      unavailable, or `Upgradeable=False` operator as a BLOCKER, and a
+      `Progressing` one as a warning — let it settle first.)
 - [ ] All machine config pools are **Updated** and none are degraded:
-      `oc get machineconfigpools`
+      `oc get machineconfigpools` (`ocp5ready` flags a degraded pool
+      as a BLOCKER, and an updating, not-yet-updated, or paused pool
+      as a warning.)
 - [ ] Run `ocp5ready` against the cluster (or `--live`) and **clear every
       BLOCKER** — in particular, uninstall the Node Observability Operator,
       which was removed in 5.0.
