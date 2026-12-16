@@ -5,9 +5,11 @@ from ocp5ready.checks import (
     Finding,
     check_api_request_counts,
     check_cluster_extensions,
+    check_cluster_operators,
     check_cluster_version,
     check_deploymentconfigs,
     check_image_content_source_policies,
+    check_machine_config_pools,
     check_machineconfigs,
     check_nodes,
     check_oc_mirror_v1,
@@ -477,6 +479,235 @@ def test_run_checks_flags_clusterversion_via_manifests():
                                    channel="stable-4.22")]
     )
     assert [f.severity for f in findings] == [BLOCKER, WARN]
+    assert verdict(findings) == "NOT READY"
+
+
+# --- ClusterOperator ---------------------------------------------------------
+
+
+def _clusteroperator(name, conditions):
+    return {
+        "apiVersion": "config.openshift.io/v1",
+        "kind": "ClusterOperator",
+        "metadata": {"name": name},
+        "status": {"conditions": conditions},
+    }
+
+
+def _healthy_operator(name="authentication"):
+    return _clusteroperator(
+        name,
+        [
+            _cond("Available", "True"),
+            _cond("Progressing", "False"),
+            _cond("Degraded", "False"),
+            _cond("Upgradeable", "True"),
+        ],
+    )
+
+
+def test_healthy_cluster_operator_is_clean():
+    assert check_cluster_operators([_healthy_operator()]) == []
+
+
+def test_degraded_and_unavailable_operator_is_one_blocker():
+    docs = [
+        _clusteroperator(
+            "ingress",
+            [
+                _cond("Available", "False", "IngressUnavailable",
+                      "The default ingress controller is not available."),
+                _cond("Degraded", "True", "IngressDegraded",
+                      "Some ingress pods are not ready."),
+                _cond("Progressing", "True"),
+            ],
+        )
+    ]
+    findings = check_cluster_operators(docs)
+    # Degraded + unavailable collapse into one finding; the Progressing
+    # warning is suppressed because the BLOCKER already says fix it first.
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert findings[0].check == "cluster-operators"
+    assert "ingress" in findings[0].title
+    assert "Degraded=True" in findings[0].title
+    assert "Available=False" in findings[0].title
+    assert "IngressDegraded" in findings[0].detail
+
+
+def test_operator_upgradeable_false_blocks():
+    docs = [
+        _clusteroperator(
+            "kube-apiserver",
+            [
+                _cond("Available", "True"),
+                _cond("Degraded", "False"),
+                _cond("Upgradeable", "False", "AdminAckRequired",
+                      "Acknowledge the removed APIs first."),
+            ],
+        )
+    ]
+    findings = check_cluster_operators(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "AdminAckRequired" in findings[0].detail
+
+
+def test_operator_upgradeable_unknown_or_missing_is_clean():
+    for conditions in (
+        [_cond("Available", "True"), _cond("Upgradeable", "Unknown")],
+        [_cond("Available", "True")],
+        [],
+    ):
+        assert check_cluster_operators([_clusteroperator("dns", conditions)]) == []
+
+
+def test_progressing_operator_warns():
+    docs = [
+        _clusteroperator(
+            "monitoring",
+            [
+                _cond("Available", "True"),
+                _cond("Degraded", "False"),
+                _cond("Progressing", "True", "RollingOut",
+                      "Rolling out the new prometheus image."),
+            ],
+        )
+    ]
+    findings = check_cluster_operators(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "RollingOut" in findings[0].detail
+
+
+def test_non_clusteroperator_kind_is_clean():
+    doc = _clusteroperator("ingress", [_cond("Degraded", "True")])
+    doc["kind"] = "ConfigMap"
+    assert check_cluster_operators([doc]) == []
+
+
+# --- MachineConfigPool -------------------------------------------------------
+
+
+def _mcp(name, conditions=None, degraded_count=None, paused=None):
+    doc = {
+        "apiVersion": "machineconfiguration.openshift.io/v1",
+        "kind": "MachineConfigPool",
+        "metadata": {"name": name},
+        "spec": {},
+        "status": {"conditions": conditions or []},
+    }
+    if degraded_count is not None:
+        doc["status"]["degradedMachineCount"] = degraded_count
+    if paused is not None:
+        doc["spec"]["paused"] = paused
+    return doc
+
+
+def test_settled_pool_is_clean():
+    docs = [
+        _mcp(
+            "worker",
+            [
+                _cond("Updated", "True"),
+                _cond("Updating", "False"),
+                _cond("Degraded", "False"),
+            ],
+            degraded_count=0,
+            paused=False,
+        )
+    ]
+    assert check_machine_config_pools(docs) == []
+
+
+def test_degraded_pool_blocks_with_count():
+    docs = [
+        _mcp(
+            "worker",
+            [
+                _cond("Updated", "False"),
+                _cond("Updating", "True"),
+                _cond("Degraded", "True", "NodeDegraded",
+                      "Node worker-3 failed to apply its config."),
+            ],
+            degraded_count=1,
+        )
+    ]
+    findings = check_machine_config_pools(docs)
+    # One BLOCKER; the Updating/Updated warnings are suppressed.
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert findings[0].check == "machine-config-pools"
+    assert "1 node(s) are degraded" in findings[0].detail
+    assert "NodeDegraded" in findings[0].detail
+
+
+def test_degraded_count_without_condition_blocks():
+    findings = check_machine_config_pools([_mcp("worker", degraded_count=2)])
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "2 node(s) are degraded" in findings[0].detail
+
+
+def test_updating_pool_warns():
+    docs = [
+        _mcp(
+            "master",
+            [_cond("Updated", "False"), _cond("Updating", "True"),
+             _cond("Degraded", "False")],
+            degraded_count=0,
+        )
+    ]
+    findings = check_machine_config_pools(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "Updating" in findings[0].title
+
+
+def test_not_updated_pool_warns():
+    docs = [
+        _mcp(
+            "worker",
+            [_cond("Updated", "False"), _cond("Updating", "False"),
+             _cond("Degraded", "False")],
+            degraded_count=0,
+        )
+    ]
+    findings = check_machine_config_pools(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "not Updated" in findings[0].title
+
+
+def test_paused_pool_warns():
+    docs = [
+        _mcp(
+            "worker",
+            [_cond("Updated", "True"), _cond("Updating", "False"),
+             _cond("Degraded", "False")],
+            degraded_count=0,
+            paused=True,
+        )
+    ]
+    findings = check_machine_config_pools(docs)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "paused" in findings[0].title
+
+
+def test_pool_without_conditions_or_counts_is_clean():
+    assert check_machine_config_pools([_mcp("worker")]) == []
+
+
+def test_run_checks_flags_operators_and_pools_via_manifests():
+    findings = run_checks(
+        manifests=[
+            _clusteroperator("ingress", [_cond("Degraded", "True")]),
+            _mcp("worker", degraded_count=1),
+            _healthy_operator(),
+        ]
+    )
+    assert [f.severity for f in findings] == [BLOCKER, BLOCKER]
     assert verdict(findings) == "NOT READY"
 
 
