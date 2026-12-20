@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- New check: node update readiness, from `oc get nodes -o yaml` (also
+  fetched by `--live`, and now also run over `--manifests`/`--scan`
+  input). A node that is not Ready (`Ready=False`, or `Ready=Unknown`
+  when the kubelet has stopped reporting) is a BLOCKER, with the
+  condition reason/message — the update drains and reboots nodes pool
+  by pool, and an unhealthy node stalls its machine config pool. A
+  cordoned node (`spec.unschedulable`) is a warning: it takes no new
+  pods, so uncordon it before updating or make the cordon deliberate.
+  A node with no Ready condition is not flagged.
+- New example node: `examples/sample-nodes.yaml` now also carries
+  `node-3`, not Ready (`KubeletNotReady`) and cordoned.
+
+## 0.5.0 — 2026-12-16
+
 - New checks: cluster operators and machine config pools that are not
   settled, from `oc get clusteroperators -o yaml` and
   `oc get machineconfigpools -o yaml` (both also fetched by `--live`).

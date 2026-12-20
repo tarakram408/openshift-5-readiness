@@ -8,8 +8,8 @@ flags the things that block or complicate the in-place update from
 OpenShift 4.22 to 5.0 (GA November 3, 2026, on Kubernetes 1.36): the
 operator that was *removed* in 5.0, the APIs and fields that were
 *deprecated*, cluster operators and machine config pools that are not
-settled, nodes still on RHCOS 9.x, and MachineConfigs still pinning
-the runC runtime.
+settled, nodes that are not Ready or are left cordoned, nodes still on
+RHCOS 9.x, and MachineConfigs still pinning the runC runtime.
 
 Every finding is a `BLOCKER`, `WARN`, or `OK` line with a plain-English
 explanation of what to do about it, followed by a summary and a one-line
@@ -82,6 +82,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 ```
 
 ```
+[BLOCKER] (nodes) Node node-3 is not Ready (Ready=False).
+  Fix this node before updating to 5.0 — the update drains and reboots nodes pool by pool, and a node that is already unhealthy stalls its machine config pool and can strand its workloads. Reason: KubeletNotReady. PLEG is not healthy
 [BLOCKER] (subscriptions) Node Observability Operator is still installed (openshift-operators/node-observability-operator).
   It was removed in OpenShift 5.0. Uninstall it before updating, or the update can fail.
 [BLOCKER] (api-request-counts) API csistoragecapacities.v1beta1.storage.k8s.io is still in use and is removed in OpenShift 5.0.
@@ -96,6 +98,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   Switch to topology.kubernetes.io/zone and topology.kubernetes.io/region — anything selecting on the beta labels should be updated to match.
 [WARN] (nodes) Node node-1 runs RHCOS 9.x (Red Hat Enterprise Linux CoreOS 9.6.20250804-0 (Plow)).
   RHCOS 9.x still works in OpenShift 5.0 but is deprecated and will be removed in 5.3. Plan the move to RHCOS 10.2 as its own project: all nodes must move together, mixing 9.x and 10.2 is not supported, and there is no rollback to 9.x.
+[WARN] (nodes) Node node-3 is cordoned (spec.unschedulable).
+  A cordoned node takes no new pods, so it does not take its share of the pods rescheduled while other nodes drain and reboot during the update. Uncordon it before updating, or make the cordon a deliberate part of the update plan.
 [WARN] (machineconfigs) MachineConfig 99-worker-crio-runc references the runC container runtime.
   runC is deprecated in OpenShift 5.0, and a node pool still using it cannot move to RHCOS 10. Switch the container runtime to crun before moving nodes.
 [WARN] (deploymentconfigs) DeploymentConfig prod/web is deprecated in OpenShift 5.0.
@@ -119,7 +123,7 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 5 blocker(s), 12 warning(s), 1 OK.
+Summary: 6 blocker(s), 13 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -135,6 +139,8 @@ OpenShift 5.0 readiness: NOT READY
 | `ClusterOperator` with `Progressing=True` | WARN | Mid-rollout — let it settle before starting the update. Healthy operators produce no finding. |
 | `MachineConfigPool` degraded (`Degraded=True` or `degradedMachineCount` above 0) | BLOCKER | A node failed to apply its config — fix it before the update rolls new configs onto the pool. |
 | `MachineConfigPool` `Updating=True`, not `Updated`, or paused (`spec.paused`) | WARN | Wait for the pool to settle; a paused pool does not roll out config changes, so unpause it or schedule the unpause. |
+| Node not Ready (`Ready=False` or `Ready=Unknown`) | BLOCKER | The update drains and reboots nodes pool by pool — an unhealthy node stalls its pool and can strand its workloads. The finding carries the condition reason/message. A node with no Ready condition is not flagged. |
+| Node cordoned (`spec.unschedulable`) | WARN | It takes no new pods, so it does not share the pods rescheduled while other nodes drain — uncordon it, or make the cordon deliberate. |
 | API still in use that is removed in a later release (`status.removedInRelease` set to anything else) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
 | `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |
 | `ImageContentSourcePolicy` | WARN | Deprecated in 5.0 — switch to `ImageDigestMirrorSet` / `ImageTagMirrorSet`. |
