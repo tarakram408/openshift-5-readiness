@@ -153,17 +153,77 @@ def check_subscriptions(docs):
     return findings
 
 
+def _condition(doc, cond_type):
+    """The status.conditions entry of the given type, or None."""
+    for cond in (doc.get("status", {}) or {}).get("conditions") or []:
+        if isinstance(cond, dict) and cond.get("type") == cond_type:
+            return cond
+    return None
+
+
+def _condition_note(cond):
+    """Reason + message from a condition, collapsed to one line."""
+    parts = []
+    if cond.get("reason"):
+        parts.append(f"Reason: {cond['reason']}.")
+    if cond.get("message"):
+        parts.append(" ".join(str(cond["message"]).split()))
+    return " ".join(parts)
+
+
 _BETA_ZONE = "failure-domain.beta.kubernetes.io/zone"
 _BETA_REGION = "failure-domain.beta.kubernetes.io/region"
 _COREOS_RE = re.compile(r"CoreOS\s+(\d+)")
 
 
 def check_nodes(nodes):
-    """Per node: beta topology labels, and the RHCOS 9.x deprecation."""
+    """Per node: update readiness, beta topology labels, RHCOS 9.x.
+
+    A node that is not Ready (``Ready=False`` or ``Ready=Unknown`` — the
+    kubelet has stopped reporting) is a BLOCKER: the update drains and
+    reboots nodes pool by pool, and a node that is already unhealthy
+    stalls its machine config pool and can strand the workloads that
+    were on it. A cordoned node (``spec.unschedulable``) is a warning —
+    cordoning is often deliberate maintenance, but a node left cordoned
+    through the update does not take its share of rescheduled pods, so
+    uncordon it or make the cordon a deliberate part of the plan. A node
+    with no Ready condition at all (a manifest template, say) is not
+    flagged: nothing about its health is assumed.
+    """
     findings = []
     for node in _iter_docs(nodes):
+        if node.get("kind") not in (None, "Node"):
+            continue
         meta = node.get("metadata", {}) or {}
         name = meta.get("name", "<unknown>")
+        ready = _condition(node, "Ready")
+        if ready is not None and str(ready.get("status")) in ("False", "Unknown"):
+            note = _condition_note(ready)
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "nodes",
+                    f"Node {name} is not Ready (Ready={ready.get('status')}).",
+                    "Fix this node before updating to 5.0 — the update "
+                    "drains and reboots nodes pool by pool, and a node "
+                    "that is already unhealthy stalls its machine config "
+                    "pool and can strand its workloads."
+                    + (f" {note}" if note else ""),
+                )
+            )
+        if (node.get("spec", {}) or {}).get("unschedulable"):
+            findings.append(
+                Finding(
+                    WARN,
+                    "nodes",
+                    f"Node {name} is cordoned (spec.unschedulable).",
+                    "A cordoned node takes no new pods, so it does not "
+                    "take its share of the pods rescheduled while other "
+                    "nodes drain and reboot during the update. Uncordon "
+                    "it before updating, or make the cordon a deliberate "
+                    "part of the update plan.",
+                )
+            )
         labels = meta.get("labels", {}) or {}
         beta = [key for key in (_BETA_ZONE, _BETA_REGION) if key in labels]
         if beta:
@@ -348,24 +408,6 @@ def check_api_request_counts(docs):
                 )
             )
     return findings
-
-
-def _condition(doc, cond_type):
-    """The status.conditions entry of the given type, or None."""
-    for cond in (doc.get("status", {}) or {}).get("conditions") or []:
-        if isinstance(cond, dict) and cond.get("type") == cond_type:
-            return cond
-    return None
-
-
-def _condition_note(cond):
-    """Reason + message from a condition, collapsed to one line."""
-    parts = []
-    if cond.get("reason"):
-        parts.append(f"Reason: {cond['reason']}.")
-    if cond.get("message"):
-        parts.append(" ".join(str(cond["message"]).split()))
-    return " ".join(parts)
 
 
 # A channel pinned to a 4.x minor (stable-4.22, fast-4.21, eus-4.20, ...)
@@ -675,6 +717,7 @@ def run_checks(nodes=None, machineconfigs=None, subscriptions=None, manifests=No
         findings += check_cluster_version(manifests)
         findings += check_cluster_operators(manifests)
         findings += check_machine_config_pools(manifests)
+        findings += check_nodes(manifests)
     return findings
 
 
