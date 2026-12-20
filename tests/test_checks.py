@@ -126,7 +126,7 @@ def test_ordinary_subscription_is_clean():
 # --- Nodes -------------------------------------------------------------------
 
 
-def _node(name, os_image=None, labels=None):
+def _node(name, os_image=None, labels=None, ready=None, unschedulable=None):
     node = {
         "apiVersion": "v1",
         "kind": "Node",
@@ -135,6 +135,19 @@ def _node(name, os_image=None, labels=None):
     }
     if os_image:
         node["status"]["nodeInfo"]["osImage"] = os_image
+    if ready is not None:
+        node["status"]["conditions"] = [
+            {
+                "type": "Ready",
+                "status": ready,
+                "reason": "KubeletNotReady" if ready != "True" else "KubeletReady",
+                "message": "kubelet is posting ready status"
+                if ready == "True"
+                else "PLEG is not healthy",
+            }
+        ]
+    if unschedulable is not None:
+        node["spec"] = {"unschedulable": unschedulable}
     return node
 
 
@@ -178,6 +191,58 @@ def test_nodes_from_list_document():
 def test_no_nodes_no_findings():
     assert check_nodes([]) == []
     assert check_nodes(None) == []
+
+
+def test_node_not_ready_blocks_with_reason_and_message():
+    findings = check_nodes([_node("node-1", ready="False")])
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "Ready=False" in findings[0].title
+    assert "KubeletNotReady" in findings[0].detail
+    assert "PLEG is not healthy" in findings[0].detail
+
+
+def test_node_ready_unknown_blocks():
+    findings = check_nodes([_node("node-1", ready="Unknown")])
+    assert [f.severity for f in findings] == [BLOCKER]
+    assert "Ready=Unknown" in findings[0].title
+
+
+def test_node_ready_true_is_clean():
+    assert check_nodes([_node("node-1", ready="True")]) == []
+
+
+def test_node_without_ready_condition_is_not_flagged():
+    # A manifest template with no status: health is not assumed.
+    assert check_nodes([_node("node-1")]) == []
+
+
+def test_cordoned_node_warns():
+    findings = check_nodes([_node("node-1", ready="True", unschedulable=True)])
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "cordoned" in findings[0].title
+
+
+def test_schedulable_node_is_clean():
+    assert check_nodes([_node("node-1", ready="True", unschedulable=False)]) == []
+
+
+def test_not_ready_and_cordoned_node_gets_both_findings():
+    findings = check_nodes([_node("node-1", ready="False", unschedulable=True)])
+    assert [f.severity for f in findings] == [BLOCKER, WARN]
+
+
+def test_non_node_kind_is_not_treated_as_a_node():
+    doc = _doc("Deployment", "web", spec={"unschedulable": True})
+    doc["status"] = {"conditions": [{"type": "Ready", "status": "False"}]}
+    assert check_nodes([doc]) == []
+
+
+def test_run_checks_flags_not_ready_node_via_manifests():
+    findings = run_checks(manifests=[_node("node-1", ready="False")])
+    assert [f.severity for f in findings] == [BLOCKER]
+    assert findings[0].check == "nodes"
 
 
 # --- MachineConfigs ----------------------------------------------------------
