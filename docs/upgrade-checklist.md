@@ -21,6 +21,12 @@ split the work into two projects:
       `oc get machineconfigpools` (`ocp5ready` flags a degraded pool
       as a BLOCKER, and an updating, not-yet-updated, or paused pool
       as a warning.)
+- [ ] All nodes are **Ready** and none are left cordoned:
+      `oc get nodes` (`ocp5ready` flags a not-Ready node as a BLOCKER,
+      with the condition reason, and a cordoned node as a warning —
+      the update drains and reboots nodes pool by pool, so an
+      unhealthy node stalls its pool and a cordoned one takes none of
+      the rescheduled pods.)
 - [ ] Run `ocp5ready` against the cluster (or `--live`) and **clear every
       BLOCKER** — in particular, uninstall the Node Observability Operator,
       which was removed in 5.0.
