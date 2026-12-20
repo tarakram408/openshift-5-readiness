@@ -24,3 +24,20 @@ items:
       nodeInfo:
         osImage: Red Hat Enterprise Linux CoreOS 10.2.20251103-0
         containerRuntimeVersion: cri-o://1.36.1
+  - apiVersion: v1
+    kind: Node
+    metadata:
+      name: node-3
+      labels:
+        topology.kubernetes.io/zone: us-east-1c
+        node-role.kubernetes.io/worker: ""
+    spec:
+      unschedulable: true
+    status:
+      conditions:
+        - type: Ready
+          status: "False"
+          reason: KubeletNotReady
+          message: PLEG is not healthy
+      nodeInfo:
+        containerRuntimeVersion: cri-o://1.36.1
