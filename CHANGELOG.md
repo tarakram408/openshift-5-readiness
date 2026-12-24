@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Plain-English input errors, exit code 2: a missing file, malformed
+  YAML (with line/column), an empty file, or plain `oc get` table
+  output instead of `-o yaml` now produces an error naming the flag
+  and file and how to regenerate it, instead of a traceback — or,
+  worse, a silent `READY` over input that was never really read.
+  `--scan` skips files it cannot parse (Helm templates in a GitOps
+  repo, say), prints a warning naming each skipped file, and still
+  checks everything else; a `--scan` directory that does not exist is
+  an error. New `tests/test_cli.py` covers these cases plus
+  multi-document files and the BLOCKER exit code (68 → 77 tests).
+- README: new "What the verdict means" section (verdicts and exit
+  codes 0/1/2) and an FAQ — what `READY` does and does not promise,
+  why `--scan` skips files, and whether warnings block the update.
+
+## 0.6.0 — 2026-12-20
+
 - New check: node update readiness, from `oc get nodes -o yaml` (also
   fetched by `--live`, and now also run over `--manifests`/`--scan`
   input). A node that is not Ready (`Ready=False`, or `Ready=Unknown`

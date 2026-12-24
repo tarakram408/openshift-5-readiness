@@ -14,7 +14,8 @@ RHCOS 9.x, and MachineConfigs still pinning the runC runtime.
 Every finding is a `BLOCKER`, `WARN`, or `OK` line with a plain-English
 explanation of what to do about it, followed by a summary and a one-line
 verdict. It exits with code 1 when a BLOCKER is found, so it can also gate
-a script or CI job. It only flags what is actually in the input — it never
+a script or CI job, and with code 2 when the input itself cannot be
+used (see "What the verdict means" below). It only flags what is actually in the input — it never
 invents cluster state.
 
 Planning the actual update? Start with the
@@ -157,6 +158,40 @@ Not auto-detectable, so they live in the
 workloads to nftables/eBPF before RHCOS 10, Helm v3 → v4 before 5.1,
 and SQLite-based operator catalogs → file-based catalogs.
 
+## What the verdict means
+
+| Verdict | Exit code | Meaning |
+|---|---|---|
+| `READY` | 0 | Nothing in the input blocks or complicates the update. |
+| `READY WITH WARNINGS` | 0 | No BLOCKERs, but deprecated things are present — they still work in 5.0, so decide per item: fix now, or accept and schedule. |
+| `NOT READY` | 1 | At least one BLOCKER — fix those before updating. The non-zero exit code lets a script or CI job gate on it. |
+| *(no verdict)* | 2 | The input itself could not be used — a missing file, malformed YAML, an empty file, or plain `oc get` table output instead of `-o yaml`. The error names the flag and file and says how to regenerate it; it never reports `READY` over input it could not read. |
+
+## FAQ
+
+**Does `READY` mean my cluster is ready?**
+It means nothing *in the input you gave it* is flagged. The tool only
+checks what is actually in the files, scan, or live fetch — it never
+invents cluster state. Feed it more of the cluster (or use `--live`)
+for a fuller picture, and still work the
+[upgrade checklist](docs/upgrade-checklist.md) for the parts no YAML
+can show.
+
+**Why did `--scan` skip a file?**
+A GitOps repo often holds Helm templates and other files that are not
+plain YAML. `--scan` skips anything it cannot parse, prints a
+`WARN: skipped a file during --scan: ...` line naming each one, and
+checks everything else. Read those lines — a skipped file was not
+checked. Empty files in a scan are ignored silently.
+
+**I saved `oc get nodes` output and got an error.**
+That is the plain table, not YAML. Regenerate it with `-o yaml`:
+`oc get nodes -o yaml > nodes.yaml`.
+
+**Do warnings block the update?**
+No. A `WARN` is deprecated in 5.0, not removed — it still works after
+the update. Only a `BLOCKER` (exit code 1) says fix this first.
+
 ## Development
 
 ```bash
@@ -165,7 +200,7 @@ python -m pytest tests/
 ```
 
 The checks themselves are pure functions over parsed YAML, so every rule is
-unit-tested offline in `tests/test_checks.py`. Contributions welcome — new
+unit-tested offline in `tests/`. Contributions welcome — new
 checks are just a function that takes parsed documents and returns
 `Finding` objects.
 
