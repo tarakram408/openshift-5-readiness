@@ -1,4 +1,4 @@
 """openshift-5-readiness: plain-English readiness checks for OpenShift 5.0."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 

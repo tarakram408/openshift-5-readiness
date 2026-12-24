@@ -10,7 +10,11 @@ Three ways to feed it data:
 
 Output is plain English: BLOCKER lines first, then WARNINGs, then OK,
 a summary count, and a one-line verdict — "OpenShift 5.0 readiness: ...".
-Exit code is 1 if any BLOCKER is found, so it can gate a script or CI job.
+Exit code is 1 if any BLOCKER is found, so it can gate a script or CI job,
+and 2 when the input itself cannot be used (missing file, malformed YAML,
+plain `oc get` table output instead of `-o yaml`, ...). A `--scan` skips
+files it cannot parse — Helm templates, say — with a warning naming each
+one, and still checks everything else.
 """
 
 import argparse
@@ -57,12 +61,62 @@ def _flatten(doc):
     return [doc]
 
 
-def _load_file_docs(path):
-    with open(path, "r", encoding="utf-8") as fh:
-        docs = []
-        for doc in yaml.safe_load_all(fh):
-            docs += _flatten(doc)
-        return docs
+class InputError(Exception):
+    """An input file that cannot be used, with a plain-English reason."""
+
+    def __init__(self, message, empty=False):
+        super().__init__(message)
+        self.empty = empty
+
+
+def _load_file_docs(path, label="input"):
+    """Parse one YAML file into resource documents, or raise InputError.
+
+    A file named explicitly on the command line must be usable: a missing
+    file, malformed YAML, an empty file, or plain text (the classic
+    mistake is saving `oc get nodes` table output instead of
+    `oc get nodes -o yaml`) is an error, never a silent "READY" over
+    nothing. `--scan` catches the same error per file and skips it.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            docs = []
+            for doc in yaml.safe_load_all(fh):
+                docs += _flatten(doc)
+    except OSError as exc:
+        raise InputError(
+            f"could not read {label} file {path}: {exc.strerror or exc}."
+        ) from exc
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = (
+            f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
+        )
+        problem = getattr(exc, "problem", None) or "could not be parsed"
+        hint = (
+            ""
+            if label == "--scan"
+            else " If this came from `oc`, regenerate it with `-o yaml` "
+            "(for example `oc get nodes -o yaml > nodes.yaml`)."
+        )
+        raise InputError(
+            f"{label} file {path} is not valid YAML{where}: {problem}.{hint}"
+        ) from exc
+    if not docs:
+        raise InputError(
+            f"{label} file {path} is empty — it contains no YAML documents. "
+            "If this came from `oc`, regenerate it with `-o yaml`.",
+            empty=True,
+        )
+    if any(not isinstance(doc, dict) for doc in docs):
+        raise InputError(
+            f"{label} file {path} does not look like Kubernetes/OpenShift "
+            "YAML resources — it contains plain text or a bare value, not "
+            "resource documents. If you saved plain `oc get` table output, "
+            "regenerate it with `-o yaml` "
+            "(for example `oc get nodes -o yaml > nodes.yaml`)."
+        )
+    return docs
 
 
 def _load_live(oc_args):
@@ -116,6 +170,7 @@ def main(argv=None):
 
     buckets = {"nodes": [], "machineconfigs": [], "subscriptions": [], "manifests": []}
     have_input = False
+    scan_warnings = []
     try:
         if args.live:
             for bucket, oc_args in _LIVE:
@@ -129,24 +184,44 @@ def main(argv=None):
                 have_input = True
         else:
             if args.nodes:
-                buckets["nodes"] += _load_file_docs(args.nodes)
+                buckets["nodes"] += _load_file_docs(args.nodes, "--nodes")
                 have_input = True
             if args.machineconfigs:
-                buckets["machineconfigs"] += _load_file_docs(args.machineconfigs)
+                buckets["machineconfigs"] += _load_file_docs(
+                    args.machineconfigs, "--machineconfigs"
+                )
                 have_input = True
             if args.subscriptions:
-                buckets["subscriptions"] += _load_file_docs(args.subscriptions)
+                buckets["subscriptions"] += _load_file_docs(
+                    args.subscriptions, "--subscriptions"
+                )
                 have_input = True
             for path in args.manifests:
-                buckets["manifests"] += _load_file_docs(path)
+                buckets["manifests"] += _load_file_docs(path, "--manifests")
                 have_input = True
             if args.scan:
+                if not os.path.isdir(args.scan):
+                    raise InputError(
+                        f"--scan directory {args.scan} does not exist "
+                        "or is not a directory."
+                    )
                 for path in _scan_files(args.scan):
-                    buckets["manifests"] += _load_file_docs(path)
+                    try:
+                        buckets["manifests"] += _load_file_docs(path, "--scan")
+                    except InputError as exc:
+                        # A GitOps repo can hold Helm templates and other
+                        # files that are not plain YAML. Skip those, name
+                        # them, and still check everything else — but
+                        # never let a skipped file pass silently.
+                        if not exc.empty:
+                            scan_warnings.append(str(exc))
                 have_input = True
-    except OSError as exc:
-        print(f"Error: could not read input: {exc}")
+    except InputError as exc:
+        print(f"Error: {exc}")
         return 2
+
+    for warning in scan_warnings:
+        print(f"WARN: skipped a file during --scan: {warning}")
 
     if not have_input:
         parser.print_help()
