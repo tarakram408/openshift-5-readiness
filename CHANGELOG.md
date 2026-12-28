@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Correctness fixes, found by re-reading the checks against real
+  cluster output. The runC check now decodes base64 `contents.source`
+  data URIs before searching — that is how `oc get machineconfig`
+  actually carries file contents, so a pool pinned to runC was
+  previously invisible unless the contents were shown decoded — and
+  it only checks `MachineConfig` documents, so a ConfigMap or runbook
+  merely mentioning runC in a scanned repo is no longer flagged as a
+  node config. The removed-API check now treats a
+  `removedInRelease` earlier than 5.0 / Kubernetes 1.36 (`1.32`,
+  `4.22`, ...) as the BLOCKER it is, instead of a warning claiming it
+  still works in 5.0; later releases (`1.38`, `5.1`) still warn.
+  + 7 tests (77 → 84, all passing), and
+  `examples/sample-machineconfig-runc.yaml` now also carries the
+  base64-encoded form (bundled-sample output is now 6 blockers /
+  14 warnings / 1 OK).
+
+## 0.7.0 — 2026-12-24
+
 - Plain-English input errors, exit code 2: a missing file, malformed
   YAML (with line/column), an empty file, or plain `oc get` table
   output instead of `-o yaml` now produces an error naming the flag

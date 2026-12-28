@@ -103,6 +103,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
   A cordoned node takes no new pods, so it does not take its share of the pods rescheduled while other nodes drain and reboot during the update. Uncordon it before updating, or make the cordon a deliberate part of the update plan.
 [WARN] (machineconfigs) MachineConfig 99-worker-crio-runc references the runC container runtime.
   runC is deprecated in OpenShift 5.0, and a node pool still using it cannot move to RHCOS 10. Switch the container runtime to crun before moving nodes.
+[WARN] (machineconfigs) MachineConfig 99-master-crio-runc references the runC container runtime.
+  runC is deprecated in OpenShift 5.0, and a node pool still using it cannot move to RHCOS 10. Switch the container runtime to crun before moving nodes.
 [WARN] (deploymentconfigs) DeploymentConfig prod/web is deprecated in OpenShift 5.0.
   Migrate it to a Deployment (apps/v1). DeploymentConfigs still work in 5.0, but they are on the removal path and new features land on Deployments.
 [WARN] (image-content-source-policies) ImageContentSourcePolicy mirror-config is deprecated in OpenShift 5.0.
@@ -124,7 +126,7 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 6 blocker(s), 13 warning(s), 1 OK.
+Summary: 6 blocker(s), 14 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -133,7 +135,7 @@ OpenShift 5.0 readiness: NOT READY
 | Check | Severity | What to do |
 |---|---|---|
 | Node Observability Operator still installed (a `Subscription` for `node-observability-operator`) | BLOCKER | It was **removed** in 5.0 — uninstall it before updating. |
-| API still in use that is removed in 5.0 (an `APIRequestCount` with `status.removedInRelease` of `1.36` or `5.0`) | BLOCKER | Calls to it fail after the update — move the workload to the replacement API first. The finding names the `userAgent`(s) calling it. |
+| API still in use that is removed in 5.0 or earlier (an `APIRequestCount` with `status.removedInRelease` of `1.36`/`5.0` or anything before them, e.g. `1.32` or `4.22` in a saved file) | BLOCKER | Calls to it fail after the update — move the workload to the replacement API first. The finding names the `userAgent`(s) calling it. |
 | `ClusterVersion` with `Upgradeable=False` or `Failing=True` | BLOCKER | The cluster's own update gate is closed — resolve or acknowledge what the condition message names (often the removed-API admin ack) before updating. |
 | `ClusterVersion` `Progressing=True`, `RetrievedUpdates=False`, or a channel pinned to 4.x (`stable-4.22`) | WARN | Let the in-flight update finish / fix update retrieval / switch to `stable-5.0` — a 4.x channel never offers 5.0. |
 | `ClusterOperator` with `Degraded=True`, `Available=False`, or `Upgradeable=False` | BLOCKER | The operator is not healthy, or says it is not safe to update — fix it before updating; the update will not fix it for you. |
@@ -142,14 +144,14 @@ OpenShift 5.0 readiness: NOT READY
 | `MachineConfigPool` `Updating=True`, not `Updated`, or paused (`spec.paused`) | WARN | Wait for the pool to settle; a paused pool does not roll out config changes, so unpause it or schedule the unpause. |
 | Node not Ready (`Ready=False` or `Ready=Unknown`) | BLOCKER | The update drains and reboots nodes pool by pool — an unhealthy node stalls its pool and can strand its workloads. The finding carries the condition reason/message. A node with no Ready condition is not flagged. |
 | Node cordoned (`spec.unschedulable`) | WARN | It takes no new pods, so it does not share the pods rescheduled while other nodes drain — uncordon it, or make the cordon deliberate. |
-| API still in use that is removed in a later release (`status.removedInRelease` set to anything else) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
+| API still in use that is removed in a later release (`status.removedInRelease` after `1.36`/`5.0`, e.g. `1.38` or `5.1`) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
 | `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |
 | `ImageContentSourcePolicy` | WARN | Deprecated in 5.0 — switch to `ImageDigestMirrorSet` / `ImageTagMirrorSet`. |
 | `PolicyGenTemplate` | WARN | Deprecated in 5.0 — move to `PolicyGenerator`. |
 | `ClusterExtension` with `spec.serviceAccount` | WARN | OLM v1 ignores the field in 5.0 — remove it. |
 | Node with `failure-domain.beta.kubernetes.io/zone` or `/region` labels | WARN | Deprecated — use `topology.kubernetes.io/zone` and `/region`. |
 | Node on RHCOS 9.x | WARN | Deprecated in 5.0, removed in 5.3 — plan the move to RHCOS 10.2 (all nodes together, no mixing, no rollback). |
-| `MachineConfig` referencing the runC runtime | WARN | runC is deprecated and blocks the RHCOS 10 move — switch to crun. (`crun` itself is never flagged.) |
+| `MachineConfig` referencing the runC runtime | WARN | runC is deprecated and blocks the RHCOS 10 move — switch to crun. Base64-encoded file contents (the `contents.source` data URIs a real cluster carries) are decoded before searching, and only `MachineConfig` documents are checked, so a ConfigMap merely mentioning runC in a scanned repo is not flagged. (`crun` itself is never flagged.) |
 | oc-mirror v1 config file (`ImageSetConfiguration` / `DeleteImageSetConfiguration` with `apiVersion mirror.openshift.io/v1alpha2`) | WARN | Deprecated — migrate the file to v2 (`v2alpha1`, drop `storageConfig`). Caught from `--scan` / `--manifests` input, since these are local files, not cluster resources. |
 | Node on RHCOS 10.x | OK | Nothing to do on the node-OS front. |
 
