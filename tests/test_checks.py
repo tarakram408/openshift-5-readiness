@@ -289,6 +289,52 @@ def test_machineconfig_without_runtime_is_clean():
     assert check_machineconfigs(docs) == []
 
 
+def _machineconfig_base64(encoded, name="99-worker-runtime"):
+    # How a real cluster carries it: Ignition contents.source data URI.
+    doc = _machineconfig("")
+    doc["metadata"]["name"] = name
+    doc["spec"]["config"]["storage"]["files"][0]["contents"] = {
+        "source": f"data:text/plain;charset=utf-8;base64,{encoded}"
+    }
+    return doc
+
+
+def test_machineconfig_base64_runc_warns():
+    # base64 of: [crio.runtime]\ndefault_runtime = "runc"\n
+    doc = _machineconfig_base64(
+        "W2NyaW8ucnVudGltZV0KZGVmYXVsdF9ydW50aW1lID0gInJ1bmMiCg=="
+    )
+    findings = check_machineconfigs([doc])
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+
+
+def test_machineconfig_base64_crun_is_clean():
+    # base64 of: [crio.runtime]\ndefault_runtime = "crun"\n
+    doc = _machineconfig_base64(
+        "W2NyaW8ucnVudGltZV0KZGVmYXVsdF9ydW50aW1lID0gImNydW4iCg=="
+    )
+    assert check_machineconfigs([doc]) == []
+
+
+def test_machineconfig_malformed_base64_does_not_crash():
+    doc = _machineconfig_base64("abc")
+    assert check_machineconfigs([doc]) == []
+
+
+def test_non_machineconfig_mentioning_runc_is_clean():
+    # In a scanned repo, a ConfigMap/runbook mentioning runC is not a
+    # node config pinning it.
+    doc = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "runtime-notes", "namespace": "docs"},
+        "data": {"notes": "we migrated every pool from runc to crun"},
+    }
+    assert check_machineconfigs([doc]) == []
+    assert run_checks(manifests=[doc]) == []
+
+
 # --- oc-mirror v1 configs ----------------------------------------------------
 
 
@@ -381,6 +427,36 @@ def test_api_removed_in_ocp_5_0_blocks():
     )
     assert len(findings) == 1
     assert findings[0].severity == BLOCKER
+
+
+def test_api_removed_in_earlier_kubernetes_release_blocks():
+    # Removed in 1.32 means already gone by 5.0 (Kubernetes 1.36) — a
+    # saved file can carry such an entry, and it must not be reported
+    # as a warning that "still works in 5.0".
+    findings = check_api_request_counts(
+        [_apirequestcount("widgets.v1beta1.example.com", "1.32", 9)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "1.32" in findings[0].title
+    assert "before OpenShift 5.0" in findings[0].title
+
+
+def test_api_removed_in_ocp_4_x_blocks():
+    findings = check_api_request_counts(
+        [_apirequestcount("widgets.v1.example.com", "4.22", 9)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+
+
+def test_api_removed_in_ocp_5_1_warns():
+    findings = check_api_request_counts(
+        [_apirequestcount("widgets.v1.example.com", "5.1", 9)]
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "5.1" in findings[0].title
 
 
 def test_api_removed_in_later_release_warns():
