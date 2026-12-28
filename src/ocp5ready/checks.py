@@ -13,6 +13,8 @@ Severities:
   OK      — checked and fine.
 """
 
+import base64
+import binascii
 import re
 
 import yaml
@@ -270,18 +272,52 @@ def check_nodes(nodes):
 
 
 _RUNC_RE = re.compile(r"\brunc\b", re.IGNORECASE)
+_DATA_URI_B64_RE = re.compile(r"data:[^,\s]*;base64,([A-Za-z0-9+/=_-]+)")
+
+
+def _decoded_data_uris(value):
+    """Decoded text of every base64 data URI found in a parsed document.
+
+    On a real cluster, `oc get machineconfig -o yaml` carries file
+    contents as Ignition `contents.source` data URIs —
+    `data:text/plain;charset=utf-8;base64,...` — so the plain text of
+    the document never contains the file's actual contents. Decoding
+    those URIs is what lets a text search see inside the files.
+    Anything that does not decode cleanly is skipped, never an error.
+    """
+    texts = []
+    if isinstance(value, dict):
+        for item in value.values():
+            texts += _decoded_data_uris(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            texts += _decoded_data_uris(item)
+    elif isinstance(value, str):
+        for match in _DATA_URI_B64_RE.finditer(value):
+            try:
+                decoded = base64.b64decode(match.group(1), validate=False)
+            except (binascii.Error, ValueError):
+                continue
+            texts.append(decoded.decode("utf-8", errors="ignore"))
+    return texts
 
 
 def check_machineconfigs(docs):
     """A MachineConfig that pins the runC runtime blocks the RHCOS 10 move.
 
     The whole document is searched as text, because the runtime can be set
-    in several places (a CRI-O drop-in file, a kubelet config, ...). The
-    word-boundary match deliberately does not fire on "crun".
+    in several places (a CRI-O drop-in file, a kubelet config, ...), and
+    base64 data-URI file contents are decoded and searched too, because
+    that is how a real cluster carries them. The word-boundary match
+    deliberately does not fire on "crun". Only MachineConfig documents
+    are checked: in a scanned repo, a ConfigMap or runbook that merely
+    mentions runC is not a node config pinning it.
     """
     findings = []
     for doc in _iter_docs(docs):
-        text = yaml.safe_dump(doc)
+        if doc.get("kind") not in (None, "MachineConfig"):
+            continue
+        text = yaml.safe_dump(doc) + "\n" + "\n".join(_decoded_data_uris(doc))
         if _RUNC_RE.search(text):
             findings.append(
                 Finding(
@@ -338,8 +374,30 @@ def check_oc_mirror_v1(docs):
 
 
 # OpenShift 5.0 runs Kubernetes 1.36, so an API removed in Kubernetes 1.36
-# is gone in 5.0; an OCP-style "5.0" value means the same thing.
+# is gone in 5.0; an OCP-style "5.0" value means the same thing. An API
+# removed in an *earlier* release (1.32, 4.22, ...) is just as gone — a
+# saved file or scanned repo can still carry such an entry, and calling
+# it a warning that "still works in 5.0" would be plain wrong.
 _REMOVED_IN_5_0 = ("5.0", "1.36")
+_RELEASE_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$")
+
+
+def _removed_by_5_0(removed):
+    """True if a removedInRelease value is 5.0 / Kubernetes 1.36 or earlier.
+
+    Kubernetes-style values (1.x) compare against 1.36, OpenShift-style
+    values (4.x, 5.x) against 5.0. Anything unparseable, or in a scheme
+    this tool does not know, is not assumed to block.
+    """
+    match = _RELEASE_RE.match(removed)
+    if not match:
+        return removed in _REMOVED_IN_5_0
+    major, minor = int(match.group(1)), int(match.group(2))
+    if major == 1:
+        return minor <= 36
+    if major in (4, 5):
+        return (major, minor) <= (5, 0)
+    return False
 
 
 def _top_user_agents(status, limit=3):
@@ -364,11 +422,12 @@ def check_api_request_counts(docs):
 
     `oc get apirequestcounts` tracks which APIs workloads still call and
     the release each one is removed in (status.removedInRelease). An API
-    removed in 5.0 — Kubernetes 1.36, or an OCP-style "5.0" — is a
-    BLOCKER: calls to it fail after the update. One removed in a later
-    release is a WARN: it still works in 5.0, but the move has a
-    deadline. An entry with no recorded requests (requestCount 0) is not
-    flagged — nothing uses it, so there is nothing to fix.
+    removed in 5.0 — Kubernetes 1.36, or an OCP-style "5.0" — or in any
+    earlier release is a BLOCKER: calls to it fail after the update (or
+    already do). One removed in a later release is a WARN: it still
+    works in 5.0, but the move has a deadline. An entry with no recorded
+    requests (requestCount 0) is not flagged — nothing uses it, so there
+    is nothing to fix.
     """
     findings = []
     for doc in _iter_docs(docs):
@@ -384,13 +443,22 @@ def check_api_request_counts(docs):
         name = (doc.get("metadata", {}) or {}).get("name", "<unknown>")
         agents = _top_user_agents(status)
         agent_note = f" Seen from: {', '.join(agents)}." if agents else ""
-        if removed in _REMOVED_IN_5_0:
+        if _removed_by_5_0(removed):
+            if removed in _REMOVED_IN_5_0:
+                title = (
+                    f"API {name} is still in use and is removed in "
+                    "OpenShift 5.0."
+                )
+            else:
+                title = (
+                    f"API {name} is still in use and was removed in "
+                    f"release {removed}, before OpenShift 5.0."
+                )
             findings.append(
                 Finding(
                     BLOCKER,
                     "api-request-counts",
-                    f"API {name} is still in use and is removed in "
-                    "OpenShift 5.0.",
+                    title,
                     "Calls to it will fail after the update — move the "
                     "workloads calling it to the replacement API before "
                     f"updating.{agent_note}",
