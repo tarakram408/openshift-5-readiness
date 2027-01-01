@@ -41,3 +41,22 @@ items:
           message: PLEG is not healthy
       nodeInfo:
         containerRuntimeVersion: cri-o://1.36.1
+  - apiVersion: v1
+    kind: Node
+    metadata:
+      name: node-4
+      labels:
+        topology.kubernetes.io/zone: us-east-1a
+        node-role.kubernetes.io/worker: ""
+    status:
+      conditions:
+        - type: Ready
+          status: "True"
+          reason: KubeletReady
+          message: kubelet is posting ready status
+        - type: DiskPressure
+          status: "True"
+          reason: KubeletHasDiskPressure
+          message: kubelet has disk pressure
+      nodeInfo:
+        containerRuntimeVersion: cri-o://1.36.1
