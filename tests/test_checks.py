@@ -126,7 +126,9 @@ def test_ordinary_subscription_is_clean():
 # --- Nodes -------------------------------------------------------------------
 
 
-def _node(name, os_image=None, labels=None, ready=None, unschedulable=None):
+def _node(
+    name, os_image=None, labels=None, ready=None, unschedulable=None, conditions=None
+):
     node = {
         "apiVersion": "v1",
         "kind": "Node",
@@ -146,6 +148,8 @@ def _node(name, os_image=None, labels=None, ready=None, unschedulable=None):
                 else "PLEG is not healthy",
             }
         ]
+    if conditions:
+        node["status"].setdefault("conditions", []).extend(conditions)
     if unschedulable is not None:
         node["spec"] = {"unschedulable": unschedulable}
     return node
@@ -237,6 +241,93 @@ def test_non_node_kind_is_not_treated_as_a_node():
     doc = _doc("Deployment", "web", spec={"unschedulable": True})
     doc["status"] = {"conditions": [{"type": "Ready", "status": "False"}]}
     assert check_nodes([doc]) == []
+
+
+def test_node_disk_pressure_blocks_even_when_ready():
+    node = _node(
+        "node-1",
+        ready="True",
+        conditions=[
+            {
+                "type": "DiskPressure",
+                "status": "True",
+                "reason": "KubeletHasDiskPressure",
+                "message": "kubelet has disk pressure",
+            }
+        ],
+    )
+    findings = check_nodes([node])
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "DiskPressure" in findings[0].title
+    assert "disk space is low" in findings[0].detail
+    assert "KubeletHasDiskPressure" in findings[0].detail
+
+
+def test_node_multiple_pressures_collapse_into_one_finding():
+    node = _node(
+        "node-1",
+        ready="True",
+        conditions=[
+            {"type": "MemoryPressure", "status": "True"},
+            {"type": "PIDPressure", "status": "True"},
+            {"type": "DiskPressure", "status": "False"},
+        ],
+    )
+    findings = check_nodes([node])
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKER
+    assert "MemoryPressure" in findings[0].title
+    assert "PIDPressure" in findings[0].title
+    assert "DiskPressure" not in findings[0].title
+
+
+def test_node_network_unavailable_blocks():
+    node = _node(
+        "node-1",
+        ready="True",
+        conditions=[{"type": "NetworkUnavailable", "status": "True"}],
+    )
+    findings = check_nodes([node])
+    assert [f.severity for f in findings] == [BLOCKER]
+    assert "network is not correctly configured" in findings[0].detail
+
+
+def test_node_pressures_false_are_clean():
+    node = _node(
+        "node-1",
+        ready="True",
+        conditions=[
+            {"type": "MemoryPressure", "status": "False"},
+            {"type": "DiskPressure", "status": "False"},
+            {"type": "PIDPressure", "status": "False"},
+            {"type": "NetworkUnavailable", "status": "False"},
+        ],
+    )
+    assert check_nodes([node]) == []
+
+
+def test_node_pressure_unknown_is_not_flagged():
+    # Only a definite True means the kubelet is struggling; nothing is
+    # assumed from an Unknown or missing pressure condition.
+    node = _node(
+        "node-1",
+        ready="True",
+        conditions=[{"type": "DiskPressure", "status": "Unknown"}],
+    )
+    assert check_nodes([node]) == []
+
+
+def test_not_ready_node_under_pressure_gets_both_blockers():
+    node = _node(
+        "node-1",
+        ready="False",
+        conditions=[{"type": "MemoryPressure", "status": "True"}],
+    )
+    findings = check_nodes([node])
+    assert [f.severity for f in findings] == [BLOCKER, BLOCKER]
+    assert "not Ready" in findings[0].title
+    assert "MemoryPressure" in findings[1].title
 
 
 def test_run_checks_flags_not_ready_node_via_manifests():
