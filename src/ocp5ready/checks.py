@@ -177,6 +177,16 @@ _BETA_ZONE = "failure-domain.beta.kubernetes.io/zone"
 _BETA_REGION = "failure-domain.beta.kubernetes.io/region"
 _COREOS_RE = re.compile(r"CoreOS\s+(\d+)")
 
+# Node conditions that mean the kubelet is already struggling, with the
+# plain-English reading of each. True is the bad value for all of them
+# (unlike Ready, where True is good).
+_PRESSURE_CONDITIONS = {
+    "MemoryPressure": "node memory is low",
+    "DiskPressure": "node disk space is low",
+    "PIDPressure": "too many processes are running on the node",
+    "NetworkUnavailable": "the node's network is not correctly configured",
+}
+
 
 def check_nodes(nodes):
     """Per node: update readiness, beta topology labels, RHCOS 9.x.
@@ -191,6 +201,15 @@ def check_nodes(nodes):
     uncordon it or make the cordon a deliberate part of the plan. A node
     with no Ready condition at all (a manifest template, say) is not
     flagged: nothing about its health is assumed.
+
+    A node reporting a pressure condition (``MemoryPressure``,
+    ``DiskPressure``, ``PIDPressure``, or ``NetworkUnavailable`` set to
+    True) is also a BLOCKER, even when it is still Ready: the kubelet
+    is already evicting pods or cannot run them properly, and the
+    update then asks the surviving nodes to absorb the pods rescheduled
+    while each pool drains and reboots. Several pressure conditions on
+    one node collapse into one finding. False/Unknown/missing pressure
+    conditions are not flagged.
     """
     findings = []
     for node in _iter_docs(nodes):
@@ -211,6 +230,39 @@ def check_nodes(nodes):
                     "that is already unhealthy stalls its machine config "
                     "pool and can strand its workloads."
                     + (f" {note}" if note else ""),
+                )
+            )
+        pressures = [
+            (cond_type, _condition(node, cond_type))
+            for cond_type in _PRESSURE_CONDITIONS
+        ]
+        pressures = [
+            (cond_type, cond)
+            for cond_type, cond in pressures
+            if cond is not None and str(cond.get("status")) == "True"
+        ]
+        if pressures:
+            readings = "; ".join(
+                f"{cond_type}=True ({_PRESSURE_CONDITIONS[cond_type]})"
+                for cond_type, _cond in pressures
+            )
+            notes = " ".join(
+                note
+                for note in (_condition_note(cond) for _type, cond in pressures)
+                if note
+            )
+            findings.append(
+                Finding(
+                    BLOCKER,
+                    "nodes",
+                    f"Node {name} is under pressure: "
+                    f"{', '.join(cond_type for cond_type, _cond in pressures)}.",
+                    f"{readings}. Clear the pressure before updating to "
+                    "5.0 — the kubelet is already evicting pods or cannot "
+                    "run them properly on this node, and the update asks "
+                    "the surviving nodes to absorb the pods rescheduled "
+                    "while each pool drains and reboots."
+                    + (f" {notes}" if notes else ""),
                 )
             )
         if (node.get("spec", {}) or {}).get("unschedulable"):
