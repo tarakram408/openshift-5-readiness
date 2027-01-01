@@ -8,7 +8,8 @@ flags the things that block or complicate the in-place update from
 OpenShift 4.22 to 5.0 (GA November 3, 2026, on Kubernetes 1.36): the
 operator that was *removed* in 5.0, the APIs and fields that were
 *deprecated*, cluster operators and machine config pools that are not
-settled, nodes that are not Ready or are left cordoned, nodes still on
+settled, nodes that are not Ready, are left cordoned, or are under
+memory/disk/PID/network pressure, nodes still on
 RHCOS 9.x, and MachineConfigs still pinning the runC runtime.
 
 Every finding is a `BLOCKER`, `WARN`, or `OK` line with a plain-English
@@ -85,6 +86,8 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 ```
 [BLOCKER] (nodes) Node node-3 is not Ready (Ready=False).
   Fix this node before updating to 5.0 — the update drains and reboots nodes pool by pool, and a node that is already unhealthy stalls its machine config pool and can strand its workloads. Reason: KubeletNotReady. PLEG is not healthy
+[BLOCKER] (nodes) Node node-4 is under pressure: DiskPressure.
+  DiskPressure=True (node disk space is low). Clear the pressure before updating to 5.0 — the kubelet is already evicting pods or cannot run them properly on this node, and the update asks the surviving nodes to absorb the pods rescheduled while each pool drains and reboots. Reason: KubeletHasDiskPressure. kubelet has disk pressure
 [BLOCKER] (subscriptions) Node Observability Operator is still installed (openshift-operators/node-observability-operator).
   It was removed in OpenShift 5.0. Uninstall it before updating, or the update can fail.
 [BLOCKER] (api-request-counts) API csistoragecapacities.v1beta1.storage.k8s.io is still in use and is removed in OpenShift 5.0.
@@ -126,7 +129,7 @@ ocp5ready --nodes examples/sample-nodes.yaml \
 [OK] (nodes) Node node-2 runs RHCOS 10.x — the current node OS for OpenShift 5.0.
   No node-OS action needed for this node.
 
-Summary: 6 blocker(s), 14 warning(s), 1 OK.
+Summary: 7 blocker(s), 14 warning(s), 1 OK.
 OpenShift 5.0 readiness: NOT READY
 ```
 
@@ -143,6 +146,7 @@ OpenShift 5.0 readiness: NOT READY
 | `MachineConfigPool` degraded (`Degraded=True` or `degradedMachineCount` above 0) | BLOCKER | A node failed to apply its config — fix it before the update rolls new configs onto the pool. |
 | `MachineConfigPool` `Updating=True`, not `Updated`, or paused (`spec.paused`) | WARN | Wait for the pool to settle; a paused pool does not roll out config changes, so unpause it or schedule the unpause. |
 | Node not Ready (`Ready=False` or `Ready=Unknown`) | BLOCKER | The update drains and reboots nodes pool by pool — an unhealthy node stalls its pool and can strand its workloads. The finding carries the condition reason/message. A node with no Ready condition is not flagged. |
+| Node under pressure (`MemoryPressure`, `DiskPressure`, `PIDPressure`, or `NetworkUnavailable` = `True`) | BLOCKER | Even a Ready node under pressure is already evicting pods or cannot run them properly, and the surviving nodes must absorb rescheduled pods while each pool drains — clear the pressure first. Several pressure conditions on one node collapse into one finding; `False`/`Unknown`/missing are not flagged. |
 | Node cordoned (`spec.unschedulable`) | WARN | It takes no new pods, so it does not share the pods rescheduled while other nodes drain — uncordon it, or make the cordon deliberate. |
 | API still in use that is removed in a later release (`status.removedInRelease` after `1.36`/`5.0`, e.g. `1.38` or `5.1`) | WARN | Still works in 5.0, but the move has a deadline — migrate the calling workloads. An entry with no recorded requests (`requestCount` 0) is not flagged. |
 | `DeploymentConfig` | WARN | Deprecated in 5.0 — migrate to a `Deployment`. |

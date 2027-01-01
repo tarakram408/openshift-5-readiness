@@ -1,7 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2027-01-01
 
+- New check: nodes under pressure, from the same `oc get nodes -o yaml`
+  input (also `--live`, `--manifests`, and `--scan`). A node reporting
+  `MemoryPressure`, `DiskPressure`, `PIDPressure`, or
+  `NetworkUnavailable` as True is a BLOCKER, even when it is still
+  Ready — the kubelet is already evicting pods or cannot run them
+  properly, and the update asks the surviving nodes to absorb the
+  pods rescheduled while each pool drains and reboots. Several
+  pressure conditions on one node collapse into one finding, with the
+  condition reasons/messages; False/Unknown/missing pressure
+  conditions are not flagged. + 6 tests (84 → 90, all passing), and
+  `examples/sample-nodes.yaml` now also carries `node-4`, Ready but
+  under disk pressure (bundled-sample output is now 7 blockers /
+  14 warnings / 1 OK).
 - Correctness fixes, found by re-reading the checks against real
   cluster output. The runC check now decodes base64 `contents.source`
   data URIs before searching — that is how `oc get machineconfig`
@@ -15,8 +28,7 @@
   still works in 5.0; later releases (`1.38`, `5.1`) still warn.
   + 7 tests (77 → 84, all passing), and
   `examples/sample-machineconfig-runc.yaml` now also carries the
-  base64-encoded form (bundled-sample output is now 6 blockers /
-  14 warnings / 1 OK).
+  base64-encoded form.
 
 ## 0.7.0 — 2026-12-24
 
